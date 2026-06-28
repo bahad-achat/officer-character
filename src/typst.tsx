@@ -2046,143 +2046,383 @@ export const TEMPLATES: Record<string, TemplateInfo> = {
     color: "blue",
     parameters: [
       { name: "role", label: "מה התפקיד שקיבלת?" },
-      { name: "duration", label: "מהו משך ההתנסות?", tutorial: "יום/שבוע/חצי קורס/ כלל הקורס" },
-      { name: "main-mission", label: "כיצד תגדיר/י את משימותיך העיקריות בהתנסות?", lines: 3 },
-      { name: "success", label: "מה תגדיר/י כהצלחה במשימה?", lines: 2 },
-      { name: "tutor-highlights", label: "על אילו נקודות היית רוצה שהחונך ישים דגש?", lines: 2 },
-      { name: "why", label: "למה לדעתך קיבלת את ההתנסות?", lines: 2 },
+      {
+        name: "duration",
+        label: "מהו משך ההתנסות?",
+        tutorial: "יום/שבוע/חצי קורס/ כלל הקורס",
+      },
+      {
+        name: "main-mission",
+        label: "כיצד תגדיר/י את משימותיך העיקריות בהתנסות?",
+        lines: 3,
+        isTypst: true,
+      },
+      {
+        name: "success",
+        label: "מה תגדיר/י כהצלחה במשימה?",
+        lines: 2,
+        isTypst: true,
+      },
+      {
+        name: "tutor-highlights",
+        label: "על אילו נקודות היית רוצה שהחונך ישים דגש?",
+        lines: 2,
+        isTypst: true,
+      },
+      {
+        name: "why",
+        label: "למה לדעתך קיבלת את ההתנסות?",
+        lines: 2,
+        isTypst: true,
+      },
       {
         name: "targets",
         label: "יעדים למשימה (3 לפחות)",
         variadic: true,
         children: [
-          { name: "target", label: "יעד" },
-          { name: "challenges", label: "אתגרים שאני צופה בעמידה ביעד" },
-          { name: "how-to-handle", label: "איך אתמודד עם האתגרים הצפויים" },
-          { name: "metrics", label: "מדדים להצלחה" }
-        ]
+          {
+            name: "target",
+            label: "יעד",
+            isTypst: true,
+            typstChecker: tableCellChecker,
+          },
+          {
+            name: "challenges",
+            label: "אתגרים שאני צופה בעמידה ביעד",
+            isTypst: true,
+            typstChecker: tableCellChecker,
+          },
+          {
+            name: "how-to-handle",
+            label: "איך אתמודד עם האתגרים הצפויים",
+            isTypst: true,
+            typstChecker: tableCellChecker,
+          },
+          {
+            name: "metrics",
+            label: "מדדים להצלחה",
+            isTypst: true,
+            typstChecker: tableCellChecker,
+          },
+        ],
       },
-      { name: "team-state", label: "מה מצב הצוות/הפלוגה בנקודת זמן זו?", lines: 2 },
-      { 
-        name: "leadership-concept", 
-        label: "כיצד תפיסת הפיקוד שלך תבוא לידי ביטוי בהתנסות?", 
+      {
+        name: "team-state",
+        label: "מה מצב הצוות/הפלוגה בנקודת זמן זו?",
+        lines: 2,
+        isTypst: true,
+      },
+      {
+        name: "leadership-concept",
+        label: "כיצד תפיסת הפיקוד שלך תבוא לידי ביטוי בהתנסות?",
         lines: 3,
-        tutorial: "ציין/י התייחסות לכל אחד מהסעיפים הבאים: 1) ערכים. 2) ציפיות מהצוות. 3) ציפיות מעצמך. 4) קווים אדומים."
+        isTypst: true,
+        tutorial:
+          "ציין/י התייחסות לכל אחד מהסעיפים הבאים: 1) ערכים. 2) ציפיות מהצוות. 3) ציפיות מעצמך. 4) קווים אדומים.",
       },
-      { name: "followers-management", label: "איך בכוונתך להתנהל מול הפקודים?", lines: 2, tutorial: "הנעתם ליעד, התמודדות עם מצבי התנגדות ושחיקה." },
-      { name: "context-theme", label: "מה הנושא המרכזי במהלך ההתנסות שלך?", lines: 2, tutorial: "נושא יומי/שבועי, ואיך נושא זה יבוא לידי ביטוי." },
-      { name: "context-env", label: "מה בסביבה עשוי לסייע/לעכב אותך?", lines: 2 },
-      { name: "content-opening", label: "תוכן שיועבר - פתיחה", lines: 2, tutorial: "מלאו במקרה שהתנסות כוללת העברת שיעור" },
+      {
+        name: "followers-management",
+        label: "איך בכוונתך להתנהל מול הפקודים?",
+        lines: 2,
+        isTypst: true,
+        tutorial: "הנעתם ליעד, התמודדות עם מצבי התנגדות ושחיקה.",
+      },
+      {
+        name: "context-theme",
+        label: "מה הנושא המרכזי במהלך ההתנסות שלך?",
+        lines: 2,
+        isTypst: true,
+        tutorial: "נושא יומי/שבועי, ואיך נושא זה יבוא לידי ביטוי.",
+      },
+      {
+        name: "context-env",
+        label: "מה בסביבה עשוי לסייע/לעכב אותך?",
+        lines: 2,
+        isTypst: true,
+      },
+      {
+        name: "content-opening",
+        label: "תוכן שיועבר - פתיחה",
+        lines: 2,
+        isTypst: true,
+        typstChecker: tableCellChecker,
+        tutorial: "מלאו במקרה שהתנסות כוללת העברת שיעור",
+      },
       { name: "time-opening", label: "זמן מוקצה - פתיחה" },
-      { name: "content-body", label: "תוכן שיועבר - גוף", lines: 2 },
+      {
+        name: "content-body",
+        label: "תוכן שיועבר - גוף",
+        lines: 2,
+        isTypst: true,
+        typstChecker: tableCellChecker,
+      },
       { name: "time-body", label: "זמן מוקצה - גוף" },
-      { name: "content-end", label: "תוכן שיועבר - סיכום", lines: 2 },
-      { name: "time-end", label: "זמן מוקצה - סיכום" }
-    ]
+      {
+        name: "content-end",
+        label: "תוכן שיועבר - סיכום",
+        lines: 2,
+        isTypst: true,
+        typstChecker: tableCellChecker,
+      },
+      { name: "time-end", label: "זמן מוקצה - סיכום" },
+    ],
   },
   "alon-plan-instructional": {
     group: "בה״די - אלון",
     name: "אישור תוכניות - הדרכתי",
     color: "green",
     parameters: [
-      { name: "main-mission", label: "מה היא משימתך העיקרית בהתנסות ואיך תתפוס/תתפסי אותה?", lines: 2 },
-      { name: "main-message", label: "מה המסר המרכזי אותו תרצה/תרצי להעביר במהלך ההתנסות?", lines: 2 },
-      { name: "why", label: "למה לדעתך קיבלת את ההתנסות?", lines: 2 },
+      {
+        name: "main-mission",
+        label: "מה היא משימתך העיקרית בהתנסות ואיך תתפוס/תתפסי אותה?",
+        lines: 2,
+        isTypst: true,
+      },
+      {
+        name: "main-message",
+        label: "מה המסר המרכזי אותו תרצה/תרצי להעביר במהלך ההתנסות?",
+        lines: 2,
+        isTypst: true,
+      },
+      {
+        name: "why",
+        label: "למה לדעתך קיבלת את ההתנסות?",
+        lines: 2,
+        isTypst: true,
+      },
       {
         name: "targets",
         label: "יעדים למשימה (3 לפחות)",
         variadic: true,
         children: [
-          { name: "target", label: "יעד" },
-          { name: "challenges", label: "אתגרים שאני צופה בעמידה ביעד" },
-          { name: "how-to-handle", label: "איך אתמודד עם האתגרים הצפויים?" },
-          { name: "metrics", label: "מדדים להצלחה" }
-        ]
+          {
+            name: "target",
+            label: "יעד",
+            isTypst: true,
+            typstChecker: tableCellChecker,
+          },
+          {
+            name: "challenges",
+            label: "אתגרים שאני צופה בעמידה ביעד",
+            isTypst: true,
+            typstChecker: tableCellChecker,
+          },
+          {
+            name: "how-to-handle",
+            label: "איך אתמודד עם האתגרים הצפויים?",
+            isTypst: true,
+            typstChecker: tableCellChecker,
+          },
+          {
+            name: "metrics",
+            label: "מדדים להצלחה",
+            isTypst: true,
+            typstChecker: tableCellChecker,
+          },
+        ],
       },
       { name: "target-audience", label: "מי קהל היעד שלך בהתנסות?" },
-      { name: "audience-reaction", label: "איך אתה מצפה/את מצפה שקהל היעד יתנהג ויגיב במהלך ההתנסות?", lines: 2 },
-      { name: "timing", label: "באיזה שבוע המשימה תועבר?", tutorial: "ומדוע לדעתך דווקא בשבוע זה?" },
-      { name: "conditions", label: "באילו תנאים תקיים/תקיימי את ההתנסות, ובאילו עזרים תשתמש/י?", lines: 2 },
-      { name: "content-opening", label: "תוכן שיועבר - פתיחה", lines: 2 },
+      {
+        name: "audience-reaction",
+        label: "איך אתה מצפה/את מצפה שקהל היעד יתנהג ויגיב במהלך ההתנסות?",
+        lines: 2,
+        isTypst: true,
+      },
+      {
+        name: "timing",
+        label: "באיזה שבוע המשימה תועבר?",
+        isTypst: true,
+        tutorial: "ומדוע לדעתך דווקא בשבוע זה?",
+      },
+      {
+        name: "conditions",
+        label: "באילו תנאים תקיים/תקיימי את ההתנסות, ובאילו עזרים תשתמש/י?",
+        lines: 2,
+        isTypst: true,
+      },
+      {
+        name: "content-opening",
+        label: "תוכן שיועבר - פתיחה",
+        lines: 2,
+        isTypst: true,
+        typstChecker: tableCellChecker,
+      },
       { name: "time-opening", label: "זמן מוקצה - פתיחה" },
-      { name: "content-body", label: "תוכן שיועבר - גוף", lines: 2 },
+      {
+        name: "content-body",
+        label: "תוכן שיועבר - גוף",
+        lines: 2,
+        isTypst: true,
+        typstChecker: tableCellChecker,
+      },
       { name: "time-body", label: "זמן מוקצה - גוף" },
-      { name: "content-end", label: "תוכן שיועבר - סיכום", lines: 2 },
-      { name: "time-end", label: "זמן מוקצה - סיכום" }
-    ]
+      {
+        name: "content-end",
+        label: "תוכן שיועבר - סיכום",
+        lines: 2,
+        isTypst: true,
+        typstChecker: tableCellChecker,
+      },
+      { name: "time-end", label: "זמן מוקצה - סיכום" },
+    ],
   },
   "alon-plan-tour": {
     group: "בה״די - אלון",
     name: "אישור תוכניות - סיור",
     color: "orange",
     parameters: [
-      { name: "main-mission", label: "כיצד תגדיר/י את משימותיך העיקריות בסיור?", lines: 2, tutorial: "ואילו תחומי אחריות נגזרים מהן!" },
-      { name: "guidelines", label: "למה תצטרך/תצטרכי ותשאף/תשאפי לשים לב במהלך הסיור?", lines: 2 },
-      { name: "main-message", label: "מהו הקו המנחה שילווה את הסיור לאורכו?", lines: 2, tutorial: "מה המסר המרכזי אותו תרצה/תרצי להעביר?" },
-      { name: "why", label: "למה לדעתך קיבלת את ההתנסות?", lines: 2 },
+      {
+        name: "main-mission",
+        label:
+          "כיצד תגדיר/י את משימותיך העיקריות בסיור? ואילו תחומי אחריות נגזרים מהן?",
+        lines: 2,
+        isTypst: true,
+      },
+      {
+        name: "guidelines",
+        label: "למה תצטרך/תצטרכי ותשאף/תשאפי לשים לב במהלך הסיור?",
+        lines: 2,
+        isTypst: true,
+      },
+      {
+        name: "main-message",
+        label:
+          "מהו הקו המנחה שילווה את הסיור לאורכו? מה המסר המרכזי אותו תרצה/תרצי להעביר?",
+        lines: 2,
+        isTypst: true,
+      },
+      {
+        name: "why",
+        label: "למה לדעתך קיבלת את ההתנסות?",
+        lines: 2,
+        isTypst: true,
+      },
       {
         name: "targets",
         label: "יעדים למשימה (3 לפחות)",
         variadic: true,
         children: [
-          { name: "target", label: "יעד" },
-          { name: "challenges", label: "אתגרים שאני צופה בעמידה ביעד" },
-          { name: "how-to-handle", label: "איך אתמודד עם האתגרים הצפויים?" },
-          { name: "metrics", label: "מדדים להצלחה" }
-        ]
+          {
+            name: "target",
+            label: "יעד",
+            isTypst: true,
+            typstChecker: tableCellChecker,
+          },
+          {
+            name: "challenges",
+            label: "אתגרים שאני צופה בעמידה ביעד",
+            isTypst: true,
+            typstChecker: tableCellChecker,
+          },
+          {
+            name: "how-to-handle",
+            label: "איך אתמודד עם האתגרים הצפויים?",
+            isTypst: true,
+            typstChecker: tableCellChecker,
+          },
+          {
+            name: "metrics",
+            label: "מדדים להצלחה",
+            isTypst: true,
+            typstChecker: tableCellChecker,
+          },
+        ],
       },
       { name: "target-audience", label: "מי קהל היעד שלך בהתנסות?" },
-      { name: "audience-reaction", label: "כיצד תצפה/תצפי שקהל היעד יתנהג ויגיב?", lines: 2 },
-      { name: "timing", label: "באיזה שבוע המשימה תועבר?", lines: 2, tutorial: "ומדוע לדעתך דווקא בשבוע זה?" },
-      { name: "conditions", label: "באילו תנאים תקיימו את ההתנסות ובאילו עזרים תשתמשו?", lines: 2 },
+      {
+        name: "audience-reaction",
+        label: "כיצד תצפה/תצפי שקהל היעד יתנהג ויגיב?",
+        lines: 2,
+        isTypst: true,
+      },
+      {
+        name: "timing",
+        label: "באיזה שבוע המשימה תועבר? ומדוע לדעתך דווקא בשבוע זה?",
+        lines: 2,
+        isTypst: true,
+      },
+      {
+        name: "conditions",
+        label: "באילו תנאים תקיימו את ההתנסות ובאילו עזרים תשתמשו?",
+        lines: 2,
+        isTypst: true,
+      },
       {
         name: "stations",
         label: "שלד הסיור",
         variadic: true,
         children: [
-          { name: "stage", label: "השלב בסיור", placeholder: "תחנה 1", tutorial: "השלב הראשון הוא \"הגעה\", והאחרון הוא \"סיכום\"" },
-          { name: "content", label: "התוכן שיועבר", lines: 2 },
+          { name: "stage", label: "השלב בסיור", placeholder: "תחנה 1" },
+          {
+            name: "content",
+            label: "התוכן שיועבר",
+            lines: 2,
+            isTypst: true,
+            typstChecker: tableCellChecker,
+          },
           { name: "time", label: "הזמן המוקצה" },
-          { name: "tools", label: "עזרי הדרכה במידה וקיימים" }
-        ]
-      }
-    ]
+          {
+            name: "tools",
+            label: "עזרי הדרכה במידה וקיימים",
+            isTypst: true,
+            typstChecker: tableCellChecker,
+          },
+        ],
+      },
+    ],
   },
   "alon-post-experience-debrief": {
     group: "בה״די - אלון",
     name: "תחקור לאחר התנסות",
     color: "cyan",
     parameters: [
-      { 
-        name: "mission", 
-        label: "סיכום ההתנסות", 
+      {
+        name: "mission",
+        label: "סיכום ההתנסות",
         lines: 15,
+        isTypst: true,
         tutorial: (
           <>
-            <p>סכם/י במילים שלך כיצד חווית את ההתנסות תוך התייחסות לשאלות הבאות:</p>
+            <p>
+              סכם/י במילים שלך כיצד חווית את ההתנסות תוך התייחסות לשאלות הבאות:
+            </p>
             <p>1. ציין/י אתגר שהתמודדת איתו בהצלחה - באילו חוזקות השתמשת?</p>
             <p>2. ציין/י אתגר איתו היית רוצה להתמודד אחרת.</p>
-            <p>3. מה היו היעדים שבחרת לעסוק בהם עם קבלת ההתנסות? האם התמודדת עמם וחיזקת אותם? כיצד?</p>
+            <p>
+              3. מה היו היעדים שבחרת לעסוק בהם עם קבלת ההתנסות? האם התמודדת עמם
+              וחיזקת אותם? כיצד?
+            </p>
             <p>4. ציין/י נקודות חדשות שלמדת על עצמך.</p>
-            <p>5. במידה וההתנסות הייתה פיקודית, מהן הנקודות החדשות שלמדת על המסגרת?</p>
-            <p>6. איך תפיסת הפיקוד שלך באה לידי ביטוי בהתנסות? ומה התחדד בה לאורך ההתנסות?</p>
-            <p>7. פרט/י מה תיקח/י הלאה לתפקידך העתידי כקצין/ה מתוך התנהלותך במהלך ההתנסות.</p>
+            <p>
+              5. במידה וההתנסות הייתה פיקודית, מהן הנקודות החדשות שלמדת על
+              המסגרת?
+            </p>
+            <p>
+              6. איך תפיסת הפיקוד שלך באה לידי ביטוי בהתנסות? ומה התחדד בה לאורך
+              ההתנסות?
+            </p>
+            <p>
+              7. פרט/י מה תיקח/י הלאה לתפקידך העתידי כקצין/ה מתוך התנהלותך במהלך
+              ההתנסות.
+            </p>
           </>
-        )
+        ),
       },
       {
         name: "learned-1",
         label: "דגשים למתנסים הבאים",
         lines: 3,
+        isTypst: true,
         tutorial: "מינימום 3 טיפים לבא/ה אחריך",
       },
       {
         name: "learned-2",
         label: "הצעות לשיפור ההתנסות",
         lines: 3,
-      }
-    ]
-  }
+        isTypst: true,
+      },
+    ],
+  },
 }
 
 const LIBRARY_CODE = `
@@ -3564,54 +3804,54 @@ const LIBRARY_CODE = `
   + *משימה*
     + *כיצד #s("אתה מגדיר", "את מגדירה") את משימותיך העיקריות בהתנסות, ואילו תחומי אחריות נגזרים מהן במסגרת התפקיד?*
       
-      #main-mission
+      #eval(main-mission, mode: "markup")
     
     + *מה #s("תגדיר", "תגדירי") כהצלחה במשימה?*
       
-      #success
+      #eval(success, mode: "markup")
     
     + *על אילו נקודות היית #s("רוצה", "רוצה") שהחונך ישים דגש לאורך ההתנסות, וכן, במשוב בסיום ההתנסות?*
       
-      #tutor-highlights
+      #eval(tutor-highlights, mode: "markup")
 
   + *מנהיג*
     + *למה #s("אתה חושב שקיבלת", "את חושבת שקיבלת") את ההתנסות?*
       
-      #why
+      #eval(why, mode: "markup")
     
     + *אילו יעדים #s("אתה מציב", "את מציבה") לעצמך במסגרת ההתנסות?*
       #table(
         columns: (1fr, 1.5fr, 1.5fr, 1fr),
         [*יעד*], [*אתגרים שאני צופה בעמידה ביעד*], [*איך אתמודד עם האתגרים הצפויים*], [*מדדים להצלחה*],
         ..targets.map((t) => (
-          t.at("target", default: ""),
-          t.at("challenges", default: ""),
-          t.at("how-to-handle", default: ""),
-          t.at("metrics", default: "")
+          eval(t.at("target", default: ""), mode: "markup"),
+          eval(t.at("challenges", default: ""), mode: "markup"),
+          eval(t.at("how-to-handle", default: ""), mode: "markup"),
+          eval(t.at("metrics", default: ""), mode: "markup")
         )).flatten()
       )
 
   + *מונהגים*
     + *מה מצב הצוות/הפלוגה בנקודת זמן זו? מה #s("אתה מצפה", "את מצפה") שיהיה מצב הצוות/הפלוגה בסוף ההתנסות?*
       
-      #team-state
+      #eval(team-state, mode: "markup")
     
     + *כיצד תפיסת הפיקוד שלך תבוא לידי ביטוי במהלך ההתנסות?*
       
-      #leadership-concept
+      #eval(leadership-concept, mode: "markup")
     
     + *איך #s("אתה מתכנן", "את מתכננת") להתנהל מול הפקודים - הנעתם ליעד, התמודדות עם מצבי התנגדות ושחיקה?*
       
-      #followers-management
+      #eval(followers-management, mode: "markup")
 
   + *הקשר*
     + *מה הנושא המרכזי במהלך ההתנסות שלך (נושא יומי/שבועי), ואיך נושא זה יבוא לידי ביטוי בהתנסות?*
       
-      #context-theme
+      #eval(context-theme, mode: "markup")
     
     + *מה בסביבה עשוי לסייע לך? מה עלול לעכב אותך בהצלחתך?*
       
-      #context-env
+      #eval(context-env, mode: "markup")
   
   #if content-opening != "" or time-opening != "" or content-body != "" or time-body != "" or content-end != "" or time-end != "" [
     + *שלד השיעור*
@@ -3619,9 +3859,9 @@ const LIBRARY_CODE = `
       #table(
         columns: (1fr, 3fr, 1fr),
         [*השלב בשיעור*], [*התוכן שיועבר*], [*הזמן המוקצה*],
-        [פתיחה], [#content-opening], [#time-opening],
-        [גוף], [#content-body], [#time-body],
-        [סיכום], [#content-end], [#time-end]
+        [פתיחה], [#eval(content-opening, mode: "markup")], [#time-opening],
+        [גוף], [#eval(content-body, mode: "markup")], [#time-body],
+        [סיכום], [#eval(content-end, mode: "markup")], [#time-end]
       )
   ]
 ]
@@ -3632,23 +3872,23 @@ const LIBRARY_CODE = `
   + *משימה*
     + *מה היא משימתך העיקרית בהתנסות ואיך #s("אתה תופס", "את תופסת") אותה?*
       
-      #main-mission
+      #eval(main-mission, mode: "markup")
     + *מה המסר המרכזי אותו #s("תרצה", "תרצי") להעביר במהלך ההתנסות?*
       
-      #main-message
+      #eval(main-message, mode: "markup")
   + *מנהיג*
     + *למה #s("אתה חושב שקיבלת", "את חושבת שקיבלת") את ההתנסות?*
       
-      #why
+      #eval(why, mode: "markup")
     + *אילו יעדים #s("אתה מציב", "את מציבה") לעצמך במסגרת ההתנסות?*
       #table(
         columns: (1fr, 1.5fr, 1.5fr, 1fr),
         [*יעד*], [*אתגרים שאני צופה בעמידה ביעד*], [*איך אתמודד עם האתגרים הצפויים?*], [*מדדים להצלחה*],
         ..targets.map((t) => (
-          t.at("target", default: ""),
-          t.at("challenges", default: ""),
-          t.at("how-to-handle", default: ""),
-          t.at("metrics", default: "")
+          eval(t.at("target", default: ""), mode: "markup"),
+          eval(t.at("challenges", default: ""), mode: "markup"),
+          eval(t.at("how-to-handle", default: ""), mode: "markup"),
+          eval(t.at("metrics", default: ""), mode: "markup")
         )).flatten()
       )
   + *מונהגים*
@@ -3657,22 +3897,22 @@ const LIBRARY_CODE = `
       #target-audience
     + *איך #s("אתה מצפה", "את מצפה") שקהל היעד יתנהג ויגיב במהלך ההתנסות?*
       
-      #audience-reaction
+      #eval(audience-reaction, mode: "markup")
   + *הקשר*
     + *באיזה שבוע המשימה תועבר, ומדוע לדעתך דווקא בשבוע זה?*
       
-      #timing
+      #eval(timing, mode: "markup")
     + *באילו תנאים תקיימו את ההתנסות, ובאילו עזרים תשתמשו?*
       
-      #conditions
+      #eval(conditions, mode: "markup")
   + *שלד השיעור*
     
     #table(
       columns: (1fr, 3fr, 1fr),
       [*השלב בשיעור*], [*התוכן שיועבר*], [*הזמן המוקצה*],
-      [פתיחה], [#content-opening], [#time-opening],
-      [גוף], [#content-body], [#time-body],
-      [סיכום], [#content-end], [#time-end],
+      [פתיחה], [#eval(content-opening, mode: "markup")], [#time-opening],
+      [גוף], [#eval(content-body, mode: "markup")], [#time-body],
+      [סיכום], [#eval(content-end, mode: "markup")], [#time-end]
     )
 ]
 
@@ -3684,32 +3924,32 @@ const LIBRARY_CODE = `
   ..ignored
 ) = [
   + *משימה*
-    + *כיצד #s("אתה מגדיר", "את מגדירה") את משימותיך העיקריות בסיור, ואילו תחומי אחריות נגזרים מהן!*
+    + *כיצד #s("אתה מגדיר", "את מגדירה") את משימותיך העיקריות בסיור, ואילו תחומי אחריות נגזרים מהן?*
       
-      #main-mission
+      #eval(main-mission, mode: "markup")
     
     + *למה #s("תצטרך ותשאף", "תצטרכי ותשאפי") לשים לב במהלך הסיור?*
       
-      #guidelines
+      #eval(guidelines, mode: "markup")
     
     + *מהו הקו המנחה שילווה את הסיור לאורכו? מה המסר המרכזי אותו #s("תרצה", "תרצי") להעביר במהלך הסיור?*
       
-      #main-message
+      #eval(main-message, mode: "markup")
 
   + *מנהיג*
     + *למה #s("אתה חושב שקיבלת", "את חושבת שקיבלת") את ההתנסות?*
       
-      #why
+      #eval(why, mode: "markup")
     
     + *אילו יעדים #s("אתה מציב", "את מציבה") לעצמך במסגרת ההתנסות?*
       #table(
         columns: (1fr, 1.5fr, 1.5fr, 1fr),
         [*יעד*], [*אתגרים שאני צופה בעמידה ביעד*], [*איך אתמודד עם האתגרים הצפויים*], [*מדדים להצלחה*],
         ..targets.map((t) => (
-          t.at("target", default: ""),
-          t.at("challenges", default: ""),
-          t.at("how-to-handle", default: ""),
-          t.at("metrics", default: "")
+          eval(t.at("target", default: ""), mode: "markup"),
+          eval(t.at("challenges", default: ""), mode: "markup"),
+          eval(t.at("how-to-handle", default: ""), mode: "markup"),
+          eval(t.at("metrics", default: ""), mode: "markup")
         )).flatten()
       )
 
@@ -3720,16 +3960,16 @@ const LIBRARY_CODE = `
     
     + *כיצד #s("אתה מצפה", "את מצפה") שקהל היעד יתנהג ויגיב במהלך ההתנסות?*
       
-      #audience-reaction
+      #eval(audience-reaction, mode: "markup")
 
   + *הקשר*
     + *באיזה שבוע המשימה תועבר, ומדוע לדעתך דווקא בשבוע זה?*
       
-      #timing
+      #eval(timing, mode: "markup")
     
     + *באילו תנאים תקיימו את ההתנסות ובאילו עזרים תשתמשו?*
       
-      #conditions
+      #eval(conditions, mode: "markup")
 
   + *שלד הסיור*
     
@@ -3738,9 +3978,9 @@ const LIBRARY_CODE = `
       [*השלב בשיעור*], [*התוכן שיועבר*], [*הזמן המוקצה*], [*עזרי הדרכה במידה וקיימים*],
       ..stations.map((s) => (
         s.at("stage", default: ""),
-        s.at("content", default: ""),
+        eval(s.at("content", default: ""), mode: "markup"),
         s.at("time", default: ""),
-        s.at("tools", default: "")
+        eval(s.at("tools", default: ""), mode: "markup")
       )).flatten()
     )
 ]
@@ -3751,14 +3991,14 @@ const LIBRARY_CODE = `
   + *משימה*
     + *#s("סכם", "סכמי") במילים שלך כיצד חווית את ההתנסות:*
       
-      #mission
+      #eval(mission, mode: "markup")
   + *הפקת לקחים*
     + *דגשים למתנסים הבאים*
       
-      #learned-1
+      #eval(learned-1, mode: "markup")
     + *הצעות לשיפור ההתנסות*
       
-      #learned-2
+      #eval(learned-2, mode: "markup")
 ]
 `.trim()
 
@@ -3780,7 +4020,9 @@ export const compileDocument = async (document: OCDocument) => {
   }
   if (document.date) {
     const date = new Date(document.date)
-    const hebDateObj = document.afterSunset ? new Date(date.getTime() + 24 * 60 * 60 * 1000) : date
+    const hebDateObj = document.afterSunset
+      ? new Date(date.getTime() + 24 * 60 * 60 * 1000)
+      : date
     const hebdate = formatJewishDateInHebrew(toJewishDate(hebDateObj))
       .replace("חשון", "מרחשוון")
       .split(" ")
@@ -3882,7 +4124,7 @@ export const compileDocument = async (document: OCDocument) => {
   const promises: Promise<void>[] = []
   let i = 0
   for (const logo of settings.logos ?? []) {
-    const uploadedLogo = settings.uploadedLogos?.find(l => l.id === logo)
+    const uploadedLogo = settings.uploadedLogos?.find((l) => l.id === logo)
     if (uploadedLogo) {
       const logoName = `assets/${uploadedLogo.id}.${uploadedLogo.extension}`
       const base64Str = uploadedLogo.data
@@ -3942,4 +4184,3 @@ export const compileDocument = async (document: OCDocument) => {
     )
   }
 }
-
