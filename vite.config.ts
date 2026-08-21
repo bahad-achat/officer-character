@@ -5,12 +5,23 @@ import { VitePWA } from "vite-plugin-pwa"
 
 // https://vitejs.dev/config/
 export default defineConfig({
+  optimizeDeps: {
+    exclude: [
+      "@myriaddreamin/typst-ts-web-compiler",
+      "@myriaddreamin/typst-ts-renderer",
+      "@myriaddreamin/typst.ts"
+    ]
+  },
   plugins: [
     react(),
     viteStaticCopy({
       targets: [
         {
           src: "node_modules/@myriaddreamin/typst-ts-web-compiler/pkg/typst_ts_web_compiler_bg.wasm",
+          dest: "resources",
+        },
+        {
+          src: "node_modules/@myriaddreamin/typst-ts-renderer/pkg/typst_ts_renderer_bg.wasm",
           dest: "resources",
         },
       ],

@@ -122,7 +122,7 @@ const ParameterEditor = ({
             mt={5}
             mb="md"
           >
-            {p.tutorial}
+            <div style={{ whiteSpace: "pre-wrap" }}>{p.tutorial}</div>
           </Alert>
         )}
       </>
@@ -160,7 +160,7 @@ const ParameterEditor = ({
           mt={5}
           mb="md"
         >
-          {p.tutorial}
+          <div style={{ whiteSpace: "pre-wrap" }}>{p.tutorial}</div>
         </Alert>
       )}
     </>

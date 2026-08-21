@@ -16,137 +16,24 @@ import {
 } from "@mantine/core"
 import { DatePickerInput } from "@mantine/dates"
 import { modals } from "@mantine/modals"
-import { useEffect, useState } from "react"
+import { useEffect, useState, useRef } from "react"
 import { useNavigate, useParams } from "react-router-dom"
 import Container from "../components/Container"
 import FontAwesome from "../components/FontAwesome"
 import { useLocalStorage } from "../hooks"
 import { OCDocument, OCDocuments } from "../models"
-import { arraysEqual, downloadBlob, downloadJson } from "../utilities"
+import { downloadBlob, downloadJson } from "../utilities"
 import { Settings } from "./SettingsPage"
 import { compileDocument, TEMPLATE_GROUPS } from "../typst"
-import { useDebouncedCallback, useOs } from "@mantine/hooks"
+import { useOs } from "@mantine/hooks"
 import ParameterEditor from "../components/ParameterEditor"
 import { getTemplates, getTemplatesByGroup } from "./DocumentsPage"
 import SettingsEditor from "../components/SettingsEditor"
 import { showFailureMessage } from "../ui-utilities"
+import { getPeople, findPersonListErrors } from "../validators"
 
-const PREVIEW_DEBOUNCE = 2000
 
-const getPeople = (documents: OCDocuments) => {
-  const list = new Set<string>()
-  for (const document of Object.values(documents)) {
-    // Backwards compatibility with string da's.
-    if (typeof document?.da === "string") {
-      document.da = (document.da as string).split(",").map((x) => x.trim())
-    }
 
-    for (const to of document.to ?? []) {
-      list.add(to)
-    }
-    for (const da of document.da ?? []) {
-      list.add(da)
-    }
-  }
-
-  return [...list].sort()
-}
-
-const findPersonErrors = (person: string | undefined) => {
-  if (!person) {
-    return
-  }
-  person = person.replace(/״/g, '"')
-
-  if (person.includes("/")) {
-    return "יש לציין הייררכייה באמצעות מקפים ולא /, למשל: בה״ד 1 - מגמת נחשון ולא: בה״ד 1/מגמת נחשון"
-  }
-
-  if (
-    person.includes('סג"ן') ||
-    person.includes('סג"נ') ||
-    person.includes('סר"ן') ||
-    person.includes('סר"נ')
-  ) {
-    return "יש לכתוב סגן/סרן ולא סג״ן/סר״ן/סג״נ/סר״נ"
-  }
-
-  if (person.includes('אל"מ')) {
-    return "יש לכתוב אל״ם ולא אל״מ"
-  }
-
-  if (person.includes('סג"מ')) {
-    return "יש לכתוב סג״ם ולא סג״מ"
-  }
-}
-
-const getRank = (person: string) => {
-  return person.split("-").at(-1)!.trim().split(" ")[0].replace("״", '"')
-}
-
-const rankLists = [
-  [
-    "שוחר",
-    "שוחרת",
-    "צוער",
-    "צוערת",
-    "טוראי",
-    'רב"ט',
-    "סמל",
-    'רס"ל',
-    'רס"ר',
-    "רס״ם",
-    'רס"ב',
-    'רנ"ם',
-    'רנ"ג',
-  ],
-  [
-    "שוחר",
-    "שוחרת",
-    "צוער",
-    "צוערת",
-    "טוראי",
-    'רב"ט',
-    "סמל",
-    'סג"ם',
-    'קמ"א',
-    "סגן",
-    'קא"ב',
-    "סרן",
-    'רס"ן',
-    'סא"ל',
-    'אל"ם',
-    'תא"ל',
-    "אלוף",
-    'רא"ל',
-  ],
-]
-
-/** Checks that the array is sorted by rank and valid */
-const findPersonListErrors = (people: string[]): string | undefined => {
-  for (const person of people) {
-    const error = findPersonErrors(person)
-    if (error) {
-      return error
-    }
-  }
-
-  const ranks = people.map(getRank)
-  for (const rankList of rankLists) {
-    const indices = ranks
-      .map((r) => rankList.indexOf(r))
-      .filter((x) => x !== -1)
-    if (
-      !arraysEqual(
-        [...indices].sort((a, b) => b - a),
-        indices,
-      )
-    ) {
-      return "הרשימה צריכה להיות ממוינת לפי דרגה!"
-    }
-  }
-  return
-}
 
 const RenameDocumentModal = ({ documentName }: { documentName: string }) => {
   const [name, setName] = useState(documentName)
@@ -210,7 +97,7 @@ const DocumentPage = () => {
     defaultValue: {},
   })
   const navigate = useNavigate()
-  const [settings] = useLocalStorage<Settings>({
+  const [settings, setGlobalSettings] = useLocalStorage<Settings>({
     key: "Settings",
     defaultValue: {},
   })
@@ -222,8 +109,34 @@ const DocumentPage = () => {
     key: "Show Preview",
     defaultValue: true,
   })
-  const [previewSrc, setPreviewSrc] = useState("")
+  const [previewSvg, setPreviewSvg] = useState<string | null>(null)
+  const [invertColors, setInvertColors] = useLocalStorage<boolean>({
+    key: "Invert Preview Colors",
+    defaultValue: false,
+  })
+  const [zoom, setZoom] = useLocalStorage<number>({
+    key: "Preview Zoom",
+    defaultValue: 100,
+  })
   const os = useOs()
+
+  const previewContainerRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const container = previewContainerRef.current
+    if (!container) return
+
+    const handleWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault()
+        const delta = e.deltaY > 0 ? -10 : 10
+        setZoom(z => Math.max(20, Math.min(z + delta, 300)))
+      }
+    }
+
+    container.addEventListener("wheel", handleWheel, { passive: false })
+    return () => container.removeEventListener("wheel", handleWheel)
+  }, [setZoom, previewSvg])
 
   const document = documents[documentName!]
 
@@ -282,32 +195,61 @@ const DocumentPage = () => {
     }
   }
 
-  const debouncedPreview = useDebouncedCallback(() => {
-    if (!window.typstCompiler) {
-      setTimeout(debouncedPreview, 1000)
-      return
-    }
-
-    const oldSrc = previewSrc.toString()
-    compileDocument(document).then((result) => {
-      if (result) {
-        const blob = new Blob([result], {
-          type: "application/pdf",
-        })
-        setPreviewSrc(URL.createObjectURL(blob))
-      }
-    })
-    if (oldSrc !== "") {
-      URL.revokeObjectURL(oldSrc)
-    }
-  }, PREVIEW_DEBOUNCE)
+  const renderingRef = useRef(false)
+  const nextDocRef = useRef(document)
 
   useEffect(() => {
-    if (showPreview) {
-      setPreviewSrc("")
-      debouncedPreview()
+    nextDocRef.current = document
+    if (!showPreview) return
+
+    const triggerRender = async () => {
+      if (renderingRef.current) return
+      if (!window.typstCompiler || !window.typstRenderer) {
+        setTimeout(triggerRender, 500)
+        return
+      }
+
+      renderingRef.current = true
+      let timeoutId: any = null
+
+      while (true) {
+        const docToRender = nextDocRef.current
+        
+        if (!timeoutId) {
+          timeoutId = setTimeout(() => {
+            setPreviewSvg(null)
+          }, 2000)
+        }
+
+        try {
+          const result = await compileDocument(docToRender, "vector")
+          if (result) {
+            const svg = await window.typstRenderer!.renderSvg({ format: "vector", artifactContent: result })
+            if (timeoutId) {
+              clearTimeout(timeoutId)
+              timeoutId = null
+            }
+            setPreviewSvg(svg)
+          }
+        } catch (e) {
+          console.error("Failed to render SVG", e)
+          if (timeoutId) {
+            clearTimeout(timeoutId)
+            timeoutId = null
+          }
+        }
+        
+        if (nextDocRef.current === docToRender) break
+      }
+      
+      if (timeoutId) {
+        clearTimeout(timeoutId)
+      }
+      renderingRef.current = false
     }
-  }, [document])
+
+    triggerRender()
+  }, [document, showPreview])
 
   const download = () => downloadJson(document, documentName + ".json")
 
@@ -424,15 +366,16 @@ const DocumentPage = () => {
       </h2>
       {document.type !== undefined && (
         <Flex
+          className="document-layout"
           direction={{ base: "column", lg: "row" }}
           align={{ base: "center", lg: "flex-start" }}
           justify={{ base: "flex-start", lg: "center" }}
           gap="md"
           w="100%"
           px={{ base: "sm", lg: 40 }}
-          style={{ flexGrow: 1, overflow: "auto", boxSizing: "border-box" }}
+          style={{ flexGrow: 1, boxSizing: "border-box" }}
         >
-          <Container withPadding>
+          <Container className="document-col" withPadding style={{ width: 700 }}>
             <Select
             leftSection={<FontAwesome icon="file-lines" />}
             value={document.type}
@@ -595,15 +538,18 @@ const DocumentPage = () => {
           />
           {document.overrideSettings && (
             <SettingsEditor
+              globalSettings={settings}
+              setGlobalSettings={setGlobalSettings}
               settings={document.settings ?? {}}
-              setSettings={(settings) =>
-                updateDocument({ ...document, settings })
+              setSettings={(newSettings) =>
+                updateDocument({ ...document, settings: newSettings })
               }
             />
           )}
           </Container>
           {showPreview && (
             <Box
+              className="document-col"
               flex={1}
               w={{ base: "100%", lg: "auto" }}
               style={{
@@ -615,24 +561,56 @@ const DocumentPage = () => {
             >
               <div style={{ textAlign: "center" }}>
                 <h2 style={{ textAlign: "center" }}>תצוגה מקדימה</h2>
+                <Flex justify="center" align="center" mb="md" gap="md">
+                  <Switch
+                    label="מצב לילה"
+                    checked={invertColors}
+                    onChange={(e) => setInvertColors(e.currentTarget.checked)}
+                  />
+                  <ActionIcon.Group>
+                    <ActionIcon variant="default" onClick={() => setZoom(z => Math.max(z - 10, 20))}>
+                      <FontAwesome icon="minus" />
+                    </ActionIcon>
+                    <Box px="sm" style={{ display: 'flex', alignItems: 'center', borderTop: '1px solid var(--mantine-color-default-border)', borderBottom: '1px solid var(--mantine-color-default-border)', backgroundColor: 'var(--mantine-color-default)' }}>
+                      {zoom}%
+                    </Box>
+                    <ActionIcon variant="default" onClick={() => setZoom(z => Math.min(z + 10, 300))}>
+                      <FontAwesome icon="plus" />
+                    </ActionIcon>
+                  </ActionIcon.Group>
+                </Flex>
                 {(os === "ios" || os === "undetermined") && (
                   <p style={{ textAlign: "center" }}>
                     התצוגה המקדימה באייפונים ואייפדים מציגה רק את העמוד הראשון.
                   </p>
                 )}
-                {previewSrc === "" ? (
+                {previewSvg === null ? (
                   <Loader mt="xs" />
                 ) : (
-                  <iframe
-                    src={previewSrc}
+                  <div
+                    ref={previewContainerRef}
                     style={{
                       marginTop: 10,
                       width: "100%",
-                      aspectRatio: "1 / 1.414",
-                      border: "none",
+                      maxHeight: "80vh",
+                      overflow: "auto",
+                      backgroundColor: "var(--mantine-color-default-hover)",
+                      padding: "20px 10px",
                       borderRadius: 10,
+                      boxSizing: "border-box",
                     }}
-                  />
+                  >
+                    <div
+                      style={{
+                        width: `${zoom}%`,
+                        margin: "0 auto",
+                        filter: invertColors ? "invert(1) hue-rotate(180deg)" : "none",
+                      }}
+                      dangerouslySetInnerHTML={{
+                        __html: `<style>.preview-svg-container svg { width: 100% !important; height: auto !important; display: block; background-color: white; filter: drop-shadow(0 4px 8px rgba(0,0,0,0.1)); border: 1px solid var(--mantine-color-default-border); margin-bottom: 20px; }\n.preview-svg-container svg:last-child { margin-bottom: 0; }</style><div class="preview-svg-container">${previewSvg}</div>`
+                      }}
+                    />
+                  </div>
                 )}
               </div>
             </Box>

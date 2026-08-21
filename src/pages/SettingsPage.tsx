@@ -42,6 +42,11 @@ export interface Settings {
   signatureWidth?: number
   useDavidCLM?: boolean
   compact?: boolean
+  lineDistance?: number
+  preset?: string
+  pluga?: string
+  greeting?: string
+  authorBorder?: boolean
   signature?: string
   signatureExtension?: string
 }
@@ -108,14 +113,13 @@ const SettingsPage = () => {
                   const data: any = {
                     documents: getLocalStorage("Documents"),
                   }
-                  if (settings.fullName) {
-                    data.fullName = settings.fullName
-                  }
-                  if (settings.sex) {
-                    data.sex = settings.sex
-                  }
-                  if (settings.signatureWidth) {
-                    data.signatureWidth = settings.signatureWidth
+                  const fieldsToSync = ["rank", "jobTitle", "slogan", "senderDetails", "fullName", "logos", "sex", "signatureWidth", "useDavidCLM", "compact", "lineDistance", "preset", "pluga", "greeting", "authorBorder"]
+
+                  for (const key of fieldsToSync) {
+                    const typedKey = key as keyof Settings
+                    if (settings[typedKey] !== undefined) {
+                      data[key] = settings[typedKey]
+                    }
                   }
 
                   const successPromise = promiseToSuccessPromise(
@@ -150,14 +154,12 @@ const SettingsPage = () => {
                           })
 
                           const newSettings = { ...settings }
-                          if (data.fullName) {
-                            newSettings.fullName = data.fullName
-                          }
-                          if (data.sex) {
-                            newSettings.sex = data.sex
-                          }
-                          if (data.signatureWidth) {
-                            newSettings.signatureWidth = data.signatureWidth
+                          const fieldsToSync = ["rank", "jobTitle", "slogan", "senderDetails", "fullName", "logos", "sex", "signatureWidth", "useDavidCLM", "compact", "lineDistance", "preset", "pluga", "greeting", "authorBorder"]
+                          
+                          for (const key of fieldsToSync) {
+                            if (data[key] !== undefined) {
+                              newSettings[key as keyof Settings] = data[key]
+                            }
                           }
                           setSettings(newSettings)
                         }

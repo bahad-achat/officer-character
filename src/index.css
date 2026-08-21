@@ -73,3 +73,25 @@ body,
 .mantine-RichTextEditor-content table {
   table-layout: fixed;
 }
+
+@media (max-width: 74.99em) {
+  .document-layout {
+    overflow: visible;
+    height: auto;
+  }
+  .document-col {
+    overflow: visible;
+  }
+}
+
+@media (min-width: 75em) {
+  .document-layout {
+    overflow: hidden !important;
+    height: 1px;
+  }
+  .document-col {
+    overflow-y: auto;
+    height: 100%;
+  }
+}
+

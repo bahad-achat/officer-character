@@ -42,3 +42,34 @@ export interface OCSessionStatistics {
   mistakes?: Record<number, number[]>
   correct?: number[]
 }
+
+export const getDefaultRank = (settings: Settings) => {
+  return settings.sex === "נקבה" ? "צוערת" : "צוער"
+}
+
+export const getDefaultJobTitle = (settings: Settings) => {
+  const pluga = settings.pluga && settings.pluga.trim() !== "" ? settings.pluga : "X"
+  const rankStr = settings.sex === "נקבה" ? "צוערת" : "צוער"
+  
+  if (settings.preset === "alon") {
+    return `${rankStr} פלוגה ${pluga}\nבית הספר לקצינים`
+  } else if (settings.preset === "erez") {
+    return `${rankStr} פלוגה ${pluga}\nבית הספר לקצינים`
+  } else if (settings.preset === "brosh") {
+    return `${rankStr} קורס קצינים`
+  }
+  return rankStr + " בבית הספר לקצינים"
+}
+
+export const getDefaultSenderDetails = (settings: Settings) => {
+  const broshPluga = settings.pluga && settings.pluga.trim() !== "" ? settings.pluga : "X"
+  
+  if (settings.preset === "alon") {
+    return `בית הספר לקצינים\nבה"ד 1\nמגמת מומחים\nגדוד אלון\nטלפון מטכל"י: 03-9876443\nטלפון אזרחי: 03-1928376`
+  } else if (settings.preset === "erez") {
+    return `בית הספר לקצינים\nבה"ד 1\nגדוד ארז\nטלפון מטכל"י: 03-9876443\nטלפון אזרחי: 03-1928376`
+  } else if (settings.preset === "brosh") {
+    return `בית הספר לקצינים\nגדוד ברוש\nפלוגה ${broshPluga}\nטלפון מטכל"י: 03-9876443\nטלפון אזרחי: 03-1928376\nמספר פקס: 03-1928376`
+  }
+  return `בית הספר לקצינים\nע״ש רא״ל לסקוב\nענף ההדרכה\nטלפון מטכ״לי: 03-9876443\nטלפון אזרחי: 03-1928376\nמספר פקס: 03-1928376`
+}
