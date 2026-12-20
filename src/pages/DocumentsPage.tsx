@@ -1,4 +1,11 @@
-import { Anchor, Button, Select, TextInput } from "@mantine/core"
+import {
+  Anchor,
+  Button,
+  getThemeColor,
+  Select,
+  TextInput,
+  useMantineTheme,
+} from "@mantine/core"
 import { Dropzone } from "@mantine/dropzone"
 import { modals } from "@mantine/modals"
 import { useEffect, useMemo, useState } from "react"
@@ -103,17 +110,23 @@ const DocumentRow = ({
   name,
   document,
   typeName,
+  typeColor,
 }: {
   name: string
   document: OCDocument
   typeName?: string
+  typeColor?: string
 }) => {
   const date = new Date(document.modificationDate)
 
   return (
     <li>
       <Link className="row" to={documentUrl(name)}>
-        <Icon icon="file-lines" />
+        <span
+          className="type-color"
+          style={typeColor ? { background: typeColor } : undefined}
+          aria-hidden
+        />
         <span className="row-name">{name}</span>
         <span className="row-type">{typeName}</span>
         <time
@@ -222,7 +235,13 @@ const DocumentsPage = () => {
       new Date(documents[name].modificationDate).getTime() || 0
     return Object.keys(documents).sort((a, b) => lastEdited(b) - lastEdited(a))
   }, [documents])
+  const theme = useMantineTheme()
   const typeName = (name: string) => templates[documents[name].type]?.name
+  // Every type of document has a color of its own.
+  const typeColor = (name: string) => {
+    const color = templates[documents[name].type]?.color
+    return color && getThemeColor(color, theme)
+  }
   const query = search.trim()
   const shownNames = names.filter(
     (name) => name.includes(query) || typeName(name)?.includes(query),
@@ -273,6 +292,7 @@ const DocumentsPage = () => {
                 name={name}
                 document={documents[name]}
                 typeName={typeName(name)}
+                typeColor={typeColor(name)}
               />
             ))}
             {shownNames.length === 0 && (

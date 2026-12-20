@@ -105,6 +105,11 @@ body,
   border-bottom: 1px solid var(--line);
 }
 
+/* The document gets the whole height, and the arrow goes back. */
+.header[data-document] {
+  display: none;
+}
+
 .header-brand {
   display: flex;
   align-items: center;
@@ -231,6 +236,17 @@ body,
 
 .row > svg {
   flex: none;
+}
+
+.type-color {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-inline: 3px;
+  border-radius: 3px;
+  background: var(--field-line);
+  /* Keeps light colors, like yellow, visible on white. */
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
 }
 
 .row:focus-visible {
@@ -386,9 +402,10 @@ body,
   display: flex;
   align-items: center;
   gap: 12px;
-  height: 60px;
-  padding-inline: 24px;
+  height: 52px;
+  padding-inline: 16px;
   border-bottom: 1px solid var(--line);
+  background: var(--surface);
 }
 
 .editor-bar h1 {
@@ -455,7 +472,7 @@ body,
 
 .editor-preview {
   padding: 0 24px 24px;
-  background: var(--raised);
+  background: var(--canvas);
 }
 
 .section {
@@ -584,22 +601,76 @@ body,
 
 /* Preview */
 
-.preview-header {
+.page-ribbon {
   position: sticky;
   top: 0;
-  inset-inline: 0;
   z-index: 2;
   display: flex;
   align-items: center;
-  gap: 12px;
-  height: 56px;
-  background: var(--raised);
+  gap: 8px;
+  height: 52px;
+  margin-inline: -24px;
+  padding-inline: 12px;
+  background: var(--canvas);
 }
 
-.preview-header h2 {
+/* A rounded bar of tools, like Google Docs. */
+.ribbon-tools {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  height: 40px;
+  padding-inline: 8px;
+  border-radius: 20px;
+  background: var(--toolbar);
+}
+
+.ribbon-tools .mantine-RichTextEditor-root {
+  flex: none;
+  min-width: 0;
+  max-width: 100%;
+  border: 0;
+  background: none;
+}
+
+.ribbon-tools .mantine-RichTextEditor-toolbar {
+  padding: 0;
+  gap: 0;
+  border: 0;
+  background: none;
+}
+
+.ribbon-tools .mantine-RichTextEditor-controlsGroup {
+  gap: 2px;
+  padding-inline: 6px;
+  border-inline-start: 1px solid var(--line);
+}
+
+.ribbon-tools .mantine-RichTextEditor-controlsGroup:first-child {
+  border-inline-start: 0;
+}
+
+.ribbon-tools .mantine-RichTextEditor-control {
+  height: 28px;
+  min-width: 28px;
+  color: var(--mantine-color-text);
+}
+
+.ribbon-tools[data-disabled] .mantine-RichTextEditor-root {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+.ribbon-hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-inline: 8px;
   color: var(--mantine-color-dimmed);
-  font-size: 14px;
-  font-weight: 400;
+  font-size: 13px;
 }
 
 /* The form already shows them. */
@@ -621,9 +692,9 @@ body,
 }
 
 .preview-tools {
+  flex: none;
   display: flex;
   align-items: center;
-  margin-inline-start: auto;
 }
 
 .preview-zoom {
@@ -643,8 +714,8 @@ body,
 .preview-pages {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
-  margin-inline: auto;
+  gap: 12px;
+  margin: 4px auto 0;
 }
 
 .preview-pages[data-night] .preview-page {
@@ -657,7 +728,9 @@ body,
   /* The page is always paper, in dark mode as well. */
   background: #fff;
   color: #000;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+  box-shadow:
+    0 1px 3px 1px rgba(60, 64, 67, 0.15),
+    0 1px 2px rgba(60, 64, 67, 0.3);
   contain: strict;
 }
 
@@ -684,95 +757,134 @@ body,
   pointer-events: none;
 }
 
+/*
+ * Editing happens on the page itself: the text keeps the font, size and line
+ * spacing of the page, which were measured there.
+ */
 .page-editor {
-  /* The same size as the text of the page, which is 12 of 596 points wide. */
-  --page-font: max(2.013cqw, 13px);
+  --page-font: 2.016cqw;
+  --line-height: var(--line, calc(var(--page-font) * 1.63));
   position: absolute;
-  top: calc(var(--top) - 5px);
-  left: calc(var(--left) - 9px);
-  right: calc(var(--right) - 9px);
-  min-height: calc(var(--height) + 10px);
-  box-sizing: border-box;
+  top: calc(var(--top) - (var(--line-height) - var(--run)) / 2);
+  left: 11.9cqw;
+  right: var(--right);
+  min-height: calc(var(--height) + var(--line-height) - var(--run));
   background: #fff;
-  color: #171717;
-  border-radius: 4px;
-  box-shadow:
-    0 0 0 2px var(--mantine-primary-color-filled),
-    0 8px 24px rgba(0, 0, 0, 0.16);
+  color: #000;
+  outline: 1px dashed rgba(95, 53, 148, 0.45);
+  outline-offset: 3px;
 }
 
 .page-editor .mantine-Textarea-input,
 .page-editor .ProseMirror {
+  padding: 0 !important;
+  min-height: 0;
+  border: 0;
+  background: none;
+  color: #000;
   font-family: "David Libre", serif;
   font-size: var(--page-font);
-  line-height: 1.5;
-  color: #000;
+  line-height: var(--line-height);
+  text-align: justify;
+  /* The page fits more words in a line by narrowing the spaces. */
+  word-spacing: var(--word-spacing, -0.05em);
 }
 
-.page-editor .mantine-Textarea-input {
-  display: block;
-  padding: 2px 8px !important;
-  min-height: 0;
+.page-editor .mantine-RichTextEditor-root,
+.page-editor .mantine-RichTextEditor-content {
+  border: 0;
+  background: none;
+  overflow: visible;
 }
 
+.page-editor .ProseMirror p {
+  margin: 0 0 var(--paragraph, calc(var(--page-font) * 0.83));
+}
+
+.page-editor .ProseMirror > :last-child,
+.page-editor .ProseMirror li > :last-child {
+  margin-bottom: 0;
+}
+
+/* Numbers like the page's: 1. then א. then 1) and so on. */
+.page-editor .ProseMirror ol {
+  counter-reset: item;
+  list-style: none;
+  margin: 0 0 var(--paragraph, calc(var(--page-font) * 0.83));
+  padding-inline-start: var(--number, calc(var(--page-font) * 1.6));
+}
+
+.page-editor .ProseMirror ol > li {
+  counter-increment: item;
+  position: relative;
+}
+
+.page-editor .ProseMirror ol > li::before {
+  position: absolute;
+  inset-inline-start: calc(-1 * var(--number, calc(var(--page-font) * 1.6)));
+  content: counter(item) ".";
+}
+
+.page-editor .ProseMirror ol ol > li::before {
+  content: counter(item, hebrew) ".";
+}
+
+.page-editor .ProseMirror ol ol ol > li::before {
+  content: counter(item) ")";
+}
+
+.page-editor .ProseMirror ol ol ol ol > li::before {
+  content: counter(item, hebrew) ")";
+}
+
+.page-editor .ProseMirror ul {
+  margin: 0;
+  padding-inline-start: var(--number, calc(var(--page-font) * 1.6));
+}
+
+.page-editor .ProseMirror table td {
+  border: 1px solid #000;
+}
+
+/* The text keeps its place, but it has the whole line to grow into. */
 .page-editor[data-kind="title"] {
-  left: 12cqw;
-  right: 12cqw;
+  left: 11.9cqw;
+  right: 11.9cqw;
 }
 
 .page-editor[data-kind="title"] .mantine-Textarea-input {
   font-weight: 700;
   text-align: center;
+  text-decoration: underline;
 }
 
-.page-editor[data-kind="parameter"]:not([data-rich]) {
-  left: min(var(--left) - 9px, 12cqw);
+.page-editor[data-kind="parameter"]:not([data-rich]) .mantine-Textarea-input {
+  text-align: start;
 }
 
-/* The whole width of the text, with room for the numbers of a list. */
-.page-editor[data-rich] {
-  left: 10cqw;
-  right: max(min(var(--right) - 40px, 100cqw - 480px), 8px);
+/* A field that is still empty has no place on the page. */
+.new-field {
+  container-type: inline-size;
+  margin-bottom: 16px;
 }
 
-/* The toolbar is above the text, so that the text stays in its place. */
-.page-editor .mantine-RichTextEditor-root {
-  border: 0;
-  overflow: visible;
-}
-
-.page-editor .mantine-RichTextEditor-toolbar {
-  position: absolute;
-  top: auto;
-  bottom: calc(100% + 6px);
-  inset-inline: -2px;
-  width: max-content;
-  max-width: calc(100% + 4px);
-  box-sizing: border-box;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--mantine-color-text);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14);
-}
-
-.page-editor .mantine-RichTextEditor-content {
-  min-height: 0;
-  background: none;
-}
-
-.page-editor .ProseMirror {
-  padding: 4px 8px;
-}
-
-.page-editor .ProseMirror p {
-  margin-block: 0 0.5em;
+.new-field .page-editor {
+  position: relative;
+  inset: auto;
+  min-height: 100px;
+  padding: 24px 11.9cqw;
+  outline: 0;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
 }
 
 .page-editor[data-kind="date"],
 .page-editor[data-kind="to"],
 .page-editor[data-kind="da"],
 .page-editor[data-kind="secretness"] {
+  top: calc(var(--top) + var(--height) + 8px);
+  min-height: 0;
+  outline: 0;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
   left: auto;
   right: max(min(var(--right) - 9px, 100cqw - 340px), 8px);
   width: min(320px, 100cqw - 16px);
@@ -802,20 +914,6 @@ body,
   inset: auto;
   width: 100%;
   min-height: 44px;
-}
-
-.new-field .page-editor .mantine-RichTextEditor-toolbar {
-  position: static;
-  width: auto;
-  max-width: none;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 4px 4px 0 0;
-  box-shadow: none;
-}
-
-.new-field .page-editor .mantine-RichTextEditor-content {
-  min-height: 100px;
 }
 
 .preview-page > svg {
@@ -851,13 +949,6 @@ body,
 }
 
 @media (max-width: 62em) {
-  .editor-preview {
-    background: none;
-  }
-
-  .preview-header {
-    background: var(--mantine-color-body);
-  }
 }
 
 @media (max-width: 48em) {
@@ -867,7 +958,6 @@ body,
   }
 
   .header-brand span,
-  .header[data-document],
   .save-status span {
     display: none;
   }
@@ -896,7 +986,7 @@ body,
     min-height: 64px;
   }
 
-  .row:has(.row-type) > svg {
+  .row:has(.row-type) > :first-child {
     grid-row: 1 / 3;
   }
 
@@ -935,25 +1025,45 @@ body,
     display: none;
   }
 
-  .preview-header {
-    flex-wrap: wrap;
-    height: auto;
-    padding-block: 8px;
-  }
-
-  .empty-fields {
-    order: 1;
-  }
-
   .save-status[data-failed] {
     display: flex;
   }
 
+  .page-ribbon {
+    margin-inline: -12px;
+    padding-inline: 8px;
+  }
+
+  .page-ribbon {
+    flex-wrap: wrap;
+    height: auto;
+    padding-block: 6px;
+  }
+
+  .ribbon-hint,
+  .ribbon-tools[data-disabled] {
+    display: none;
+  }
+
+  .ribbon-tools {
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  .ribbon-tools .mantine-RichTextEditor-root {
+    flex: 1;
+  }
+
+  /* Smaller text makes the phone zoom in, so the editor is above the page. */
   .page-editor {
     --page-font: 16px;
-    left: 4px !important;
-    right: 4px !important;
+    --line-height: 26px;
+    top: var(--top);
+    left: 0 !important;
+    right: 0 !important;
     width: auto !important;
+    padding: 8px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
   }
 
   .editor-actions {

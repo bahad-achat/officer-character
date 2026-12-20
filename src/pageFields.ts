@@ -35,7 +35,22 @@ export const isSpace = (c: string) => SPACE.test(c)
 export const withoutSpaces = (s: string) =>
   s.replace(new RegExp(SPACE, "g"), "")
 
+// Long documents are slow to read, and usually only one field changes at once.
+const blocksCache = new Map<string, string[]>()
+
 const getRichTextBlocks = (value: string) => {
+  let blocks = blocksCache.get(value)
+  if (!blocks) {
+    if (blocksCache.size > 100) {
+      blocksCache.clear()
+    }
+    blocks = readRichTextBlocks(value).map(withoutSpaces)
+    blocksCache.set(value, blocks)
+  }
+  return blocks
+}
+
+const readRichTextBlocks = (value: string) => {
   let content: JSONContent
   try {
     content = JSON.parse(value)

@@ -245,6 +245,51 @@ const EditorToolbar = memo(
   },
 )
 
+/** Adds the text of a Word file to the editor. */
+const useWordImport = (editor: Editor | null) => {
+  const [importing, setImporting] = useState(false)
+
+  const importWord = useCallback(
+    async (file: File | null) => {
+      if (!file || !editor) {
+        return
+      }
+      setImporting(true)
+      try {
+        const { importFromWord } = await loadWordImport()
+        const { html, skippedImages } = await importFromWord(file)
+        if (editor.isEmpty) {
+          editor.commands.setContent(html, true)
+        } else {
+          editor.chain().focus().insertContent(html).run()
+        }
+        showSkippedImages(skippedImages)
+      } catch (e) {
+        showWordImportFailure(e)
+      } finally {
+        setImporting(false)
+      }
+    },
+    [editor],
+  )
+
+  return { importing, importWord }
+}
+
+/** The formatting buttons of whichever editor is being used, like in Word. */
+export const EditorRibbon = ({ editor }: { editor: Editor | null }) => {
+  const { importing, importWord } = useWordImport(editor)
+  return (
+    <RichTextEditor editor={editor} labels={LABELS}>
+      <EditorToolbar
+        editor={editor}
+        importing={importing}
+        onImport={importWord}
+      />
+    </RichTextEditor>
+  )
+}
+
 const parseContent = (value: string) => {
   try {
     const content = JSON.parse(value)
@@ -299,6 +344,9 @@ const TypstEditor = ({
   errorChecker,
   typstChecker,
   caret,
+  caretPoint,
+  toolbar = true,
+  onEditor,
 }: {
   label: string
   value: string
@@ -309,6 +357,10 @@ const TypstEditor = ({
   typstChecker?: (v: JSONContent) => string | undefined
   // Focuses the editor at the end, or after a number of letters.
   caret?: number | "end"
+  // A place on the screen to put the caret in, when the text is under it.
+  caretPoint?: { x: number; y: number }
+  toolbar?: boolean
+  onEditor?: (editor: Editor | null) => void
 }) => {
   const [content] = useState(() => parseContent(value) || defaultContent)
   const extensions = useMemo(() => editorExtensions(placeholder), [placeholder])
@@ -352,12 +404,23 @@ const TypstEditor = ({
   }, [editor, value])
 
   useEffect(() => {
-    if (editor && caret !== undefined) {
+    if (!editor) {
+      return
+    }
+    if (caretPoint || caret !== undefined) {
+      const atPoint =
+        caretPoint &&
+        editor.view.posAtCoords({ left: caretPoint.x, top: caretPoint.y })?.pos
       editor.commands.focus(
-        caret === "end" ? "end" : getCaretPosition(editor, caret),
+        atPoint ??
+          (caret === undefined || caret === "end"
+            ? "end"
+            : getCaretPosition(editor, caret)),
         { scrollIntoView: false },
       )
     }
+    onEditor?.(editor)
+    return () => onEditor?.(null)
   }, [editor])
 
   const [isTutorial] = useLocalStorage<boolean>({
@@ -365,31 +428,7 @@ const TypstEditor = ({
     defaultValue: true,
   })
 
-  const [importing, setImporting] = useState(false)
-
-  const importWord = useCallback(
-    async (file: File | null) => {
-      if (!file || !editor) {
-        return
-      }
-      setImporting(true)
-      try {
-        const { importFromWord } = await loadWordImport()
-        const { html, skippedImages } = await importFromWord(file)
-        if (editor.isEmpty) {
-          editor.commands.setContent(html, true)
-        } else {
-          editor.chain().focus().insertContent(html).run()
-        }
-        showSkippedImages(skippedImages)
-      } catch (e) {
-        showWordImportFailure(e)
-      } finally {
-        setImporting(false)
-      }
-    },
-    [editor],
-  )
+  const { importing, importWord } = useWordImport(editor)
 
   const error = useMemo(
     () =>
@@ -403,11 +442,13 @@ const TypstEditor = ({
   return (
     <>
       <RichTextEditor editor={editor} labels={LABELS}>
-        <EditorToolbar
-          editor={editor}
-          importing={importing}
-          onImport={importWord}
-        />
+        {toolbar && (
+          <EditorToolbar
+            editor={editor}
+            importing={importing}
+            onImport={importWord}
+          />
+        )}
         <RichTextEditor.Content />
       </RichTextEditor>
       {error && (

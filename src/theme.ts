@@ -87,6 +87,8 @@ export const cssVariablesResolver: CSSVariablesResolver = () => ({
     "--field-line": "rgba(23, 23, 23, 0.22)",
     "--accent-text": "#5f3594",
     "--accent-soft": "#f3eefa",
+    "--canvas": "#f0f2f5",
+    "--toolbar": "#e7ebf2",
   },
   dark: {
     "--mantine-color-text": "#ededed",
@@ -99,5 +101,7 @@ export const cssVariablesResolver: CSSVariablesResolver = () => ({
     "--field-line": "rgba(237, 237, 237, 0.24)",
     "--accent-text": "#c9b6e3",
     "--accent-soft": "#2a2333",
+    "--canvas": "#0f0f10",
+    "--toolbar": "#232325",
   },
 })

@@ -3,6 +3,7 @@ import { DatePicker } from "@mantine/dates"
 import { CSSProperties, useEffect, useRef } from "react"
 import { OCDocument } from "../models"
 import { isSpace, PageField } from "../pageFields"
+import { Editor } from "@tiptap/react"
 import TypstEditor from "./TypstEditor"
 
 export interface PageEditing {
@@ -10,6 +11,7 @@ export interface PageEditing {
   people: string[]
   update: (changes: Partial<OCDocument>) => void
   updateParameterAt: (path: (string | number)[], value: any) => void
+  setActiveEditor: (editor: Editor | null) => void
 }
 
 const getCaret = (text: string, offset: number) => {
@@ -61,7 +63,13 @@ const FieldEditor = ({
   people,
   update,
   updateParameterAt,
-}: { field: PageField; offset?: number } & PageEditing) => {
+  setActiveEditor,
+  caretPoint,
+}: {
+  field: PageField
+  offset?: number
+  caretPoint?: { x: number; y: number }
+} & PageEditing) => {
   switch (field.kind) {
     case "title":
       return (
@@ -118,6 +126,9 @@ const FieldEditor = ({
           defaultContent={field.parameter!.defaultContent}
           placeholder={field.parameter!.placeholder ?? field.label}
           caret={offset ?? "end"}
+          caretPoint={caretPoint}
+          toolbar={false}
+          onEditor={setActiveEditor}
         />
       ) : (
         <PlainEditor
@@ -139,6 +150,7 @@ const PageEditor = ({
 }: {
   field: PageField
   offset?: number
+  caretPoint?: { x: number; y: number }
   style?: CSSProperties
   onClose: () => void
 } & PageEditing) => {
@@ -147,8 +159,11 @@ const PageEditor = ({
   useEffect(() => {
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Element
-      // Menus and dialogs of the editor are drawn outside of it.
-      if (!ref.current!.contains(target) && !target.closest("[data-portal]")) {
+      // Menus, dialogs and the formatting buttons are outside of it.
+      if (
+        !ref.current!.contains(target) &&
+        !target.closest("[data-portal], .page-ribbon")
+      ) {
         onClose()
       }
     }

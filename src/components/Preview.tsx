@@ -22,7 +22,9 @@ import {
 import { renderPreview, TemplateParameter, typstReady } from "../typst"
 import type { Preview as PreviewContent, PreviewPage } from "../typstClient"
 import Icon from "./Icon"
+import { Editor } from "@tiptap/react"
 import PageEditor, { PageEditing } from "./PageEditor"
+import { EditorRibbon } from "./TypstEditor"
 
 const PREVIEW_DELAY_MS = 350
 // How far from the screen a page is drawn, so that scrolling never shows blanks.
@@ -87,7 +89,17 @@ interface Region {
   field: PageField
   offset: number
   rect: Rect
+  // Measured on the page, so that the text can be edited in the same layout.
+  line?: number
+  paragraphGap?: number
+  numberWidth?: number
+  runHeight: number
+  // Where the page was clicked, to put the caret there.
+  point: { x: number; y: number }
 }
+
+// A list item's number, like "1.", "א." or "(3)".
+const NUMBERING = /^\(?[0-9\u05d0-\u05ea]{1,3}[.)]?$|^[.)]$/
 
 const getRuns = (page: Element) => {
   let text = ""
@@ -122,7 +134,11 @@ const findRegion = (
   sheet: Element,
   fields: PageField[],
   previousPages: () => string,
-  { target, clientX }: { target: EventTarget; clientX: number },
+  {
+    target,
+    clientX,
+    clientY,
+  }: { target: EventTarget; clientX: number; clientY: number },
 ): Region | undefined => {
   const element = (target as Element).closest(".typst-text")
   if (!element || element.closest("a")) {
@@ -147,13 +163,35 @@ const findRegion = (
     return
   }
 
-  const rects = runs
-    .filter(
-      ({ start, text }) =>
-        text !== "" && start < match.end && start + text.length > match.start,
-    )
-    .map(({ element }) => element.getBoundingClientRect())
+  const matched = runs.filter(
+    ({ start, text }) =>
+      text !== "" && start < match.end && start + text.length > match.start,
+  )
+  const rects = matched.map(({ element }) => element.getBoundingClientRect())
   const { left: x, top: y, width } = sheet.getBoundingClientRect()
+
+  // The number of the first list item comes before the field's text.
+  let numberRight: number | undefined
+  const first = rects[0]
+  for (let i = runs.indexOf(matched[0]) - 1; i >= 0; i--) {
+    const rect = runs[i].element.getBoundingClientRect()
+    if (
+      !NUMBERING.test(runs[i].text) ||
+      Math.abs(rect.top - first.top) > first.height / 2
+    ) {
+      break
+    }
+    rects.push(rect)
+    numberRight = Math.max(numberRight ?? 0, rect.right)
+  }
+
+  const tops = [...new Set(rects.map((rect) => Math.round(rect.top)))].sort(
+    (a, b) => a - b,
+  )
+  const steps = tops.slice(1).map((top, i) => top - tops[i])
+  const line = steps.length > 0 ? Math.min(...steps) : undefined
+  const gaps = steps.filter((step) => line && step > line * 1.25)
+
   const left = Math.min(...rects.map((rect) => rect.left))
   const top = Math.min(...rects.map((rect) => rect.top))
   return {
@@ -165,8 +203,37 @@ const findRegion = (
       width: (Math.max(...rects.map((rect) => rect.right)) - left) / width,
       height: (Math.max(...rects.map((rect) => rect.bottom)) - top) / width,
     },
+    line: line && line / width,
+    paragraphGap:
+      line && gaps.length > 0 ? (Math.min(...gaps) - line) / width : undefined,
+    numberWidth:
+      numberRight === undefined
+        ? undefined
+        : (numberRight - first.right) / width,
+    runHeight: first.height / width,
+    point: { x: clientX, y: clientY },
   }
 }
+
+const cqw = (fraction: number) => `${fraction * 100}cqw`
+
+const getEditorStyle = ({
+  rect,
+  line,
+  paragraphGap,
+  numberWidth,
+  runHeight,
+}: Region) =>
+  ({
+    "--left": cqw(rect.left),
+    "--top": cqw(rect.top),
+    "--right": cqw(1 - rect.left - rect.width),
+    "--height": cqw(rect.height),
+    "--run": cqw(runHeight),
+    ...(line && { "--line": cqw(line) }),
+    ...(paragraphGap && { "--paragraph": cqw(paragraphGap) }),
+    ...(numberWidth && { "--number": cqw(numberWidth) }),
+  }) as CSSProperties
 
 const toStyle = ({ left, top, width, height }: Rect) => ({
   left: `${left * 100}cqw`,
@@ -287,7 +354,7 @@ const Preview = ({
 }: {
   parameters: TemplateParameter[]
   scroller: RefObject<HTMLElement>
-} & PageEditing) => {
+} & Omit<PageEditing, "setActiveEditor">) => {
   const { document } = editing
   const { preview, updating } = usePreview(document)
   const fields = useMemo(
@@ -322,22 +389,17 @@ const Preview = ({
     [preview?.pages.length],
   )
   const stopEditing = useCallback(() => setEdited(undefined), [])
+  const [activeEditor, setActiveEditor] = useState<Editor | null>(null)
   const editedField = fields.find((field) => field.key === edited?.key)
   const editor = edited && editedField && (
     <PageEditor
       key={edited.key}
       {...editing}
+      setActiveEditor={setActiveEditor}
       field={editedField}
       offset={edited.region?.offset}
-      style={
-        edited.region &&
-        ({
-          "--left": `${edited.region.rect.left * 100}cqw`,
-          "--top": `${edited.region.rect.top * 100}cqw`,
-          "--right": `${(1 - edited.region.rect.left - edited.region.rect.width) * 100}cqw`,
-          "--height": `${edited.region.rect.height * 100}cqw`,
-        } as CSSProperties)
-      }
+      caretPoint={edited.region?.point}
+      style={edited.region && getEditorStyle(edited.region)}
       onClose={stopEditing}
     />
   )
@@ -366,8 +428,17 @@ const Preview = ({
 
   return (
     <>
-      <div className="preview-header">
-        <h2>לחצו על טקסט בדף כדי לערוך אותו</h2>
+      <div className="page-ribbon">
+        {/* Always there, like in Google Docs, and usable while editing. */}
+        <div
+          className="ribbon-tools"
+          data-disabled={!activeEditor || undefined}
+        >
+          <EditorRibbon editor={activeEditor} />
+          {!edited && (
+            <span className="ribbon-hint">לחצו על טקסט בדף כדי לערוך אותו</span>
+          )}
+        </div>
         <span
           className="preview-status"
           data-visible={(updating && preview !== undefined) || undefined}
@@ -380,8 +451,9 @@ const Preview = ({
             <Menu.Target>
               <Button
                 className="empty-fields"
-                variant="default"
-                size="xs"
+                variant="subtle"
+                color="gray"
+                size="compact-sm"
                 leftSection={<Icon icon="plus" size={16} />}
               >
                 שדות ריקים ({emptyFields.length})
@@ -437,7 +509,8 @@ const Preview = ({
       <div
         className="preview-pages"
         data-night={nightMode || undefined}
-        style={{ width: `calc(min(100%, 860px) * ${zoom / 100})` }}
+        // At 100%, the page has its real size, an A4 page on the screen.
+        style={{ width: `calc(min(100%, 794px) * ${zoom / 100})` }}
       >
         {edited?.page === undefined && editedField && (
           <div className="new-field">
