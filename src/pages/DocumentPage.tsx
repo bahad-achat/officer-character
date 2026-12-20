@@ -4,36 +4,52 @@ import {
   Anchor,
   Button,
   Checkbox,
-  Flex,
-  Box,
-  Loader,
   Menu,
+  SegmentedControl,
   Select,
   Switch,
   TagsInput,
   TextInput,
-  Tooltip,
 } from "@mantine/core"
 import { DatePickerInput } from "@mantine/dates"
+import { useMediaQuery } from "@mantine/hooks"
 import { modals } from "@mantine/modals"
-import { useEffect, useState, useRef } from "react"
-import { useNavigate, useParams } from "react-router-dom"
-import Container from "../components/Container"
-import FontAwesome from "../components/FontAwesome"
-import { useLocalStorage } from "../hooks"
-import { OCDocument, OCDocuments } from "../models"
-import { downloadBlob, downloadJson } from "../utilities"
-import { Settings } from "./SettingsPage"
-import { compileDocument, TEMPLATE_GROUPS } from "../typst"
-import { useOs } from "@mantine/hooks"
+import {
+  ReactNode,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  useEffect,
+} from "react"
+import { Link, Navigate, useNavigate, useParams } from "react-router-dom"
+import Icon from "../components/Icon"
 import ParameterEditor from "../components/ParameterEditor"
-import { getTemplates, getTemplatesByGroup } from "./DocumentsPage"
+import Preview from "../components/Preview"
 import SettingsEditor from "../components/SettingsEditor"
+import {
+  getLocalStorage,
+  setLocalStorage,
+  useLocalStorage,
+  useSaveFailed,
+} from "../hooks"
+import { OCDocument, OCDocuments } from "../models"
+import { setIn } from "../pageFields"
+import { getTemplates, getTemplatesByGroup } from "../templateRegistry"
+import {
+  compilePdf,
+  TEMPLATE_GROUPS,
+  TemplateParameter,
+  typstReady,
+} from "../typst"
 import { showFailureMessage } from "../ui-utilities"
+import { downloadBlob, downloadJson } from "../utilities"
 import { getPeople, findPersonListErrors } from "../validators"
+import { loadWordExport, WORD_EXTENSION } from "../word"
+import { Settings } from "./SettingsPage"
 
-
-
+const SAVE_DELAY_MS = 300
+const NO_PARAMETERS: TemplateParameter[] = []
 
 const RenameDocumentModal = ({ documentName }: { documentName: string }) => {
   const [name, setName] = useState(documentName)
@@ -43,7 +59,13 @@ const RenameDocumentModal = ({ documentName }: { documentName: string }) => {
   })
   const navigate = useNavigate()
 
+  const exists = name !== documentName && documents[name] !== undefined
+  const disabled = name.trim() === "" || documents[name] !== undefined
+
   const submit = () => {
+    if (disabled) {
+      return
+    }
     const newDocuments = {
       ...documents,
       [name]: {
@@ -53,7 +75,7 @@ const RenameDocumentModal = ({ documentName }: { documentName: string }) => {
     }
     delete newDocuments[documentName]
     setDocuments(newDocuments)
-    navigate(`/documents/${name}`)
+    navigate(`/documents/${encodeURIComponent(name)}`)
     modals.closeAll()
   }
 
@@ -70,14 +92,15 @@ const RenameDocumentModal = ({ documentName }: { documentName: string }) => {
           }
         }}
         label="שם"
-        leftSection={<FontAwesome icon="file-lines" />}
+        error={exists ? "מסמך עם שם כזה כבר קיים" : undefined}
+        leftSection={<Icon icon="file-lines" />}
       />
       <Button
         fullWidth
-        mt="xs"
-        leftSection={<FontAwesome icon="floppy-disk" />}
+        mt="md"
+        leftSection={<Icon icon="floppy-disk" />}
         onClick={submit}
-        disabled={name === "" || documents[name] !== undefined}
+        disabled={disabled}
       >
         שמירה
       </Button>
@@ -85,16 +108,43 @@ const RenameDocumentModal = ({ documentName }: { documentName: string }) => {
   )
 }
 
-const DocumentPage = () => {
-  const [initializingTypst] = useLocalStorage<boolean>({
-    key: "Initializing Typst",
-    defaultValue: true,
-  })
-  const [compiling, setCompiling] = useState(false)
-  const { document: documentName } = useParams()
+const Section = ({
+  title,
+  children,
+}: {
+  title: string
+  children: ReactNode
+}) => (
+  <details className="section" open>
+    <summary>
+      <h2>{title}</h2>
+      <Icon icon="chevron-down" />
+    </summary>
+    <div className="fields">{children}</div>
+  </details>
+)
+
+const MissingSetting = ({ children }: { children: ReactNode }) => (
+  <Alert icon={<Icon icon="exclamation" />} color="red">
+    {children}{" "}
+    <Anchor component={Link} to="/settings" fz="inherit">
+      להגדרות
+    </Anchor>
+  </Alert>
+)
+
+const DocumentEditor = ({ documentName }: { documentName: string }) => {
+  const [initializingTypst, setInitializingTypst] = useState(
+    window.typstCompiler === undefined,
+  )
+  useEffect(() => {
+    typstReady.then(() => setInitializingTypst(false))
+  }, [])
+  const [exporting, setExporting] = useState<"pdf" | "word">()
   const [documents, setDocuments] = useLocalStorage<OCDocuments>({
     key: "Documents",
     defaultValue: {},
+    saveDelay: SAVE_DELAY_MS,
   })
   const navigate = useNavigate()
   const [settings, setGlobalSettings] = useLocalStorage<Settings>({
@@ -109,147 +159,121 @@ const DocumentPage = () => {
     key: "Show Preview",
     defaultValue: true,
   })
-  const [previewSvg, setPreviewSvg] = useState<string | null>(null)
-  const [invertColors, setInvertColors] = useLocalStorage<boolean>({
-    key: "Invert Preview Colors",
-    defaultValue: false,
+  const saveFailed = useSaveFailed()
+  const isSmall = useMediaQuery("(max-width: 62em)", false, {
+    getInitialValueInEffect: false,
   })
-  const [zoom, setZoom] = useLocalStorage<number>({
-    key: "Preview Zoom",
-    defaultValue: 100,
+  const [savedView, setView] = useLocalStorage<string>({
+    key: "Editor View",
+    defaultValue: "both",
   })
-  const os = useOs()
+  // Small screens only have room for one of them.
+  const view =
+    !showPreview || (isSmall && savedView === "both") ? "form" : savedView
+  const previewColumn = useRef<HTMLDivElement>(null)
 
-  const previewContainerRef = useRef<HTMLDivElement>(null)
+  const templates = useMemo(getTemplates, [])
+  const typeOptions = useMemo(() => {
+    const templatesByGroup = getTemplatesByGroup()
+    return TEMPLATE_GROUPS.map((group) => ({
+      group,
+      items: (templatesByGroup[group] ?? [])
+        .sort((a, b) => templates[a].name.localeCompare(templates[b].name))
+        .map((item) => ({ label: templates[item].name, value: item })),
+    }))
+  }, [])
 
-  useEffect(() => {
-    const container = previewContainerRef.current
-    if (!container) return
+  const document = documents[documentName]
 
-    const handleWheel = (e: WheelEvent) => {
-      if (e.ctrlKey || e.metaKey) {
-        e.preventDefault()
-        const delta = e.deltaY > 0 ? -10 : 10
-        setZoom(z => Math.max(20, Math.min(z + delta, 300)))
+  // Always holds the latest documents, so that updateDocument never changes
+  // and several fields can be updated before the next render.
+  const latestDocuments = useRef(documents)
+  latestDocuments.current = documents
+  const updateDocument = useCallback(
+    (
+      getChanges: (current: OCDocument) => Partial<OCDocument>,
+      isDefault?: boolean,
+    ) => {
+      const current = latestDocuments.current[documentName]
+      if (!current) {
+        return
       }
-    }
-
-    container.addEventListener("wheel", handleWheel, { passive: false })
-    return () => container.removeEventListener("wheel", handleWheel)
-  }, [setZoom, previewSvg])
-
-  const document = documents[documentName!]
-
-  useEffect(() => {
-    if (!document) {
-      showFailureMessage(`המסמך "${documentName}" לא קיים!`)
-      navigate("/documents")
-    }
-  }, [document])
-
-  if (!document) {
-    return <></>
-  }
-
-  // Backwards compatibility with string da's.
-  if (typeof document.da === "string") {
-    document.da = (document.da as string).split(",").map((x) => x.trim())
-  }
-
-  if (!documentName || !document) {
-    useEffect(() => navigate("/documents"), [])
-    return <></>
-  }
-
-  const people = getPeople(documents).filter(
-    (x) => !(document.da ?? []).concat(document.to ?? []).includes(x),
+      const newDocuments = {
+        ...latestDocuments.current,
+        [documentName]: {
+          ...current,
+          ...getChanges(current),
+          // Opening a document fills in defaults, which isn't working on it.
+          modificationDate: isDefault
+            ? current.modificationDate
+            : new Date().toISOString(),
+        },
+      }
+      latestDocuments.current = newDocuments
+      setDocuments(newDocuments)
+    },
+    [documentName],
+  )
+  const update = (changes: Partial<OCDocument>) => updateDocument(() => changes)
+  const updateParameter = useCallback(
+    (name: string, value: any, isDefault?: boolean) =>
+      updateDocument(
+        ({ parameters }) => ({ parameters: { ...parameters, [name]: value } }),
+        isDefault,
+      ),
+    [updateDocument],
   )
 
-  const updateDocument = (newDocument: OCDocument) => {
-    setDocuments({
-      ...documents,
-      [documentName!]: {
-        ...newDocument,
-        modificationDate: new Date().toString(),
-      },
-    })
-  }
+  const updateParameterAt = useCallback(
+    (path: (string | number)[], value: any) =>
+      updateDocument(({ parameters }) => ({
+        parameters: setIn(parameters, path, value),
+      })),
+    [updateDocument],
+  )
 
-  const compile = async () => {
-    setCompiling(true)
+  // Goes over all of the documents, so it only runs when the recipients change.
+  const people = useMemo(
+    () =>
+      getPeople(documents).filter(
+        (x) => !(document.da ?? []).concat(document.to ?? []).includes(x),
+      ),
+    [document.da, document.to],
+  )
+
+  const exportFileName =
+    documentName + (settings.fullName ? " - " + settings.fullName : "")
+
+  const exportPdf = async () => {
+    setExporting("pdf")
     try {
-      const result = await compileDocument(document)
-      if (result) {
-        const blob = new Blob([result], {
-          type: "application/pdf",
-        })
+      const pdf = await compilePdf(latestDocuments.current[documentName])
+      if (pdf) {
         downloadBlob(
-          blob,
-          documentName +
-            (settings.fullName ? " - " + settings.fullName : "") +
-            ".pdf",
+          new Blob([pdf], { type: "application/pdf" }),
+          exportFileName + ".pdf",
         )
       }
     } finally {
-      setCompiling(false)
+      setExporting(undefined)
     }
   }
 
-  const renderingRef = useRef(false)
-  const nextDocRef = useRef(document)
-
-  useEffect(() => {
-    nextDocRef.current = document
-    if (!showPreview) return
-
-    const triggerRender = async () => {
-      if (renderingRef.current) return
-      if (!window.typstCompiler || !window.typstRenderer) {
-        setTimeout(triggerRender, 500)
-        return
+  const exportWord = async () => {
+    setExporting("word")
+    try {
+      const { exportToWord } = await loadWordExport()
+      const blob = await exportToWord(latestDocuments.current[documentName])
+      if (blob) {
+        downloadBlob(blob, exportFileName + WORD_EXTENSION)
       }
-
-      renderingRef.current = true
-      let timeoutId: any = null
-
-      while (true) {
-        const docToRender = nextDocRef.current
-        
-        if (!timeoutId) {
-          timeoutId = setTimeout(() => {
-            setPreviewSvg(null)
-          }, 2000)
-        }
-
-        try {
-          const result = await compileDocument(docToRender, "vector")
-          if (result) {
-            const svg = await window.typstRenderer!.renderSvg({ format: "vector", artifactContent: result })
-            if (timeoutId) {
-              clearTimeout(timeoutId)
-              timeoutId = null
-            }
-            setPreviewSvg(svg)
-          }
-        } catch (e) {
-          console.error("Failed to render SVG", e)
-          if (timeoutId) {
-            clearTimeout(timeoutId)
-            timeoutId = null
-          }
-        }
-        
-        if (nextDocRef.current === docToRender) break
-      }
-      
-      if (timeoutId) {
-        clearTimeout(timeoutId)
-      }
-      renderingRef.current = false
+    } catch (e) {
+      console.error("Failed to export to Word", e)
+      showFailureMessage("ייצוא המסמך ל-Word נכשל, אנא נסו שנית.")
+    } finally {
+      setExporting(undefined)
     }
-
-    triggerRender()
-  }, [document, showPreview])
+  }
 
   const download = () => downloadJson(document, documentName + ".json")
 
@@ -261,364 +285,303 @@ const DocumentPage = () => {
   }
 
   const duplicate = () => {
-    modals.openConfirmModal({
-      title: "אנא וודאו את פעולתכם",
-      children: `האם אתם בטוחים שברצונכם לשכפל את "${documentName}"?`,
-      labels: { confirm: "אישור", cancel: "ביטול" },
-      onConfirm: () => {
-        documents["עותק של " + documentName] = { ...documents[documentName] }
-        setDocuments(documents)
-        navigate(`/documents/עותק של ${documentName}`)
+    let name = "עותק של " + documentName
+    for (let i = 2; documents[name] !== undefined; i++) {
+      name = `עותק של ${documentName} (${i})`
+    }
+    setDocuments({
+      ...documents,
+      [name]: {
+        ...structuredClone(document),
+        modificationDate: new Date().toISOString(),
       },
     })
+    navigate(`/documents/${encodeURIComponent(name)}`)
   }
 
   const deleteDocument = () =>
     modals.openConfirmModal({
-      title: "אנא וודאו את פעולתכם",
-      children: `האם אתם בטוחים שברצונכם למחוק את "${documentName}"?`,
-      labels: { confirm: "אישור", cancel: "ביטול" },
+      title: "מחיקת המסמך",
+      children: `למחוק את "${documentName}"? אי אפשר לשחזר אותו לאחר המחיקה.`,
+      labels: { confirm: "מחיקה", cancel: "ביטול" },
       confirmProps: { color: "red" },
       onConfirm: () => {
-        navigate("/documents")
-        delete documents[documentName!]
-        setDocuments(documents)
+        navigate("/")
+        const newDocuments = { ...latestDocuments.current }
+        delete newDocuments[documentName]
+        setDocuments(newDocuments)
       },
     })
 
-  const templates = getTemplates()
-  const templatesByGroup = getTemplatesByGroup()
+  const template = templates[document.type]
 
   return (
-    <>
-      <h2
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          padding: 10,
-        }}
-      >
-        {documentName}
-        <ActionIcon.Group mr="xs">
-          <Tooltip label="ייצוא PDF (לא ניתן לערוך אותו בצורה נוחה לאחר הורדה, כמובן אפשר להמשיך לערוך באתר)">
-            <ActionIcon
-              size="lg"
-              color="green"
-              variant="light"
-              onClick={compile}
-              loading={initializingTypst || compiling}
-            >
-              <FontAwesome icon="download" />
+    <div className="editor" data-view={view}>
+      <div className="editor-bar">
+        <ActionIcon component={Link} to="/" aria-label="חזרה למסמכים">
+          <Icon icon="arrow-right" />
+        </ActionIcon>
+        <h1 title={documentName}>{documentName}</h1>
+        <span className="save-status" data-failed={saveFailed || undefined}>
+          <Icon icon={saveFailed ? "exclamation" : "check"} size={16} />
+          <span>{saveFailed ? "לא נשמר" : "נשמר אוטומטית"}</span>
+        </span>
+        {showPreview && (
+          <SegmentedControl
+            className="editor-views"
+            aria-label="מה להציג"
+            value={view}
+            onChange={setView}
+            data={[
+              { value: "form", label: "טופס" },
+              ...(isSmall ? [] : [{ value: "both", label: "שניהם" }]),
+              { value: "page", label: "דף" },
+            ]}
+          />
+        )}
+        <div className="editor-actions">
+          <Button
+            onClick={exportPdf}
+            loading={initializingTypst || exporting === "pdf"}
+            leftSection={<Icon icon="download" />}
+            title="הורדת המסמך כ-PDF"
+          >
+            PDF
+          </Button>
+          <Button
+            variant="default"
+            onClick={exportWord}
+            loading={initializingTypst || exporting === "word"}
+            leftSection={<Icon icon="file-word" />}
+            title="הורדת המסמך כקובץ Word שאפשר לערוך. העיצוב עשוי להיות מעט שונה מה-PDF"
+          >
+            Word
+          </Button>
+        </div>
+        <Menu width={200}>
+          <Menu.Target>
+            <ActionIcon aria-label="פעולות נוספות">
+              <Icon icon="ellipsis" />
             </ActionIcon>
-          </Tooltip>
-          <Menu shadow="md" width={200}>
-            <Menu.Target>
-              <Tooltip label="פעולות">
-                <ActionIcon size="lg" variant="light">
-                  <FontAwesome icon="ellipsis" />
-                </ActionIcon>
-              </Tooltip>
-            </Menu.Target>
+          </Menu.Target>
+          <Menu.Dropdown>
+            {template?.buttons?.map((button, buttonIndex) => (
+              <Menu.Item
+                key={buttonIndex}
+                onClick={() =>
+                  button.onClick(
+                    JSON.parse(JSON.stringify(document.parameters ?? {})),
+                  )
+                }
+                leftSection={<Icon icon={button.icon} />}
+              >
+                {button.label}
+              </Menu.Item>
+            ))}
+            <Menu.Item leftSection={<Icon icon="pen" />} onClick={rename}>
+              שינוי שם
+            </Menu.Item>
+            <Menu.Item leftSection={<Icon icon="copy" />} onClick={duplicate}>
+              שכפול
+            </Menu.Item>
+            <Menu.Item
+              leftSection={<Icon icon="file-lines" />}
+              onClick={download}
+            >
+              הורדת גיבוי
+            </Menu.Item>
+            <Menu.Divider />
+            <Menu.Item
+              leftSection={<Icon icon="trash" />}
+              color="red"
+              onClick={deleteDocument}
+            >
+              מחיקה
+            </Menu.Item>
+          </Menu.Dropdown>
+        </Menu>
+      </div>
 
-            <Menu.Dropdown>
-              {templates[document.type].buttons?.map((button, buttonIndex) => (
-                <Menu.Item
-                  key={buttonIndex}
-                  onClick={() =>
-                    button.onClick(
-                      JSON.parse(JSON.stringify(document.parameters ?? {})),
-                    )
+      <div className="editor-columns">
+        <div className="editor-column editor-form">
+          <div className="editor-form-content">
+            <Section title="פרטי המסמך">
+              <div className="field-row">
+                <Select
+                  value={document.type}
+                  onChange={(type) => update({ type: type ?? "work" })}
+                  data={typeOptions}
+                  label="סוג"
+                  allowDeselect={false}
+                  searchable
+                  nothingFoundMessage="אין סוג מסמך כזה"
+                />
+                <Select
+                  label="רמת סיווג"
+                  value={document.secretness ?? 'בלמ"ס'}
+                  onChange={(secretness) =>
+                    update({ secretness: secretness ?? 'בלמ"ס' })
                   }
-                  leftSection={<FontAwesome icon={button.icon} />}
-                >
-                  {button.label}
-                </Menu.Item>
-              ))}
-              <Menu.Item
-                leftSection={<FontAwesome icon="file-lines" />}
-                onClick={download}
-              >
-                הורדת גיבוי
-              </Menu.Item>
-              <Menu.Item
-                leftSection={<FontAwesome icon="pen" />}
-                onClick={rename}
-              >
-                שינוי שם
-              </Menu.Item>
-              <Menu.Item
-                leftSection={<FontAwesome icon="copy" />}
-                onClick={duplicate}
-              >
-                שכפול
-              </Menu.Item>
-              <Menu.Item
-                leftSection={<FontAwesome icon="trash" />}
-                color="red"
-                onClick={deleteDocument}
-              >
-                מחיקה
-              </Menu.Item>
-            </Menu.Dropdown>
-          </Menu>
-        </ActionIcon.Group>
-      </h2>
-      {document.type !== undefined && (
-        <Flex
-          className="document-layout"
-          direction={{ base: "column", lg: "row" }}
-          align={{ base: "center", lg: "flex-start" }}
-          justify={{ base: "flex-start", lg: "center" }}
-          gap="md"
-          w="100%"
-          px={{ base: "sm", lg: 40 }}
-          style={{ flexGrow: 1, boxSizing: "border-box" }}
-        >
-          <Container className="document-col" withPadding style={{ width: 700 }}>
-            <Select
-            leftSection={<FontAwesome icon="file-lines" />}
-            value={document.type}
-            onChange={(v) => updateDocument({ ...document, type: v ?? "work" })}
-            data={TEMPLATE_GROUPS.map((group) => ({
-              group,
-              items: templatesByGroup[group]
-                .sort((a, b) =>
-                  templates[a].name.localeCompare(templates[b].name),
-                )
-                .map((item) => ({ label: templates[item].name, value: item })),
-            }))}
-            label="סוג"
-          />
-          <TextInput
-            mt="xs"
-            label="הנדון"
-            leftSection={<FontAwesome icon="pencil" />}
-            value={document?.title ?? ""}
-            onChange={(e) => {
-              const title = e.currentTarget.value
-              updateDocument({ ...document, title })
-            }}
-            error={document.title?.endsWith(".") ? "אין בסוף הנדון נקודה" : ""}
-          />
-          <Select
-            mt="xs"
-            label="רמת סיווג"
-            leftSection={<FontAwesome icon="user-secret" />}
-            value={document.secretness ?? 'בלמ"ס'}
-            onChange={(secretness) => {
-              updateDocument({ ...document, secretness: secretness ?? 'בלמ"ס' })
-            }}
-            data={['בלמ"ס', "שמור"]}
-          />
-          <Flex mt="xs" align="end" gap="sm">
-            <DatePickerInput
-              style={{ flex: 1 }}
-              value={document.date ? new Date(document.date) : null}
-              onChange={(date) =>
-                updateDocument({ ...document, date: date?.toISOString() })
-              }
-              label="תאריך"
-              leftSection={<FontAwesome icon="calendar" />}
-              highlightToday
-              clearable
-            />
-            <Flex h={36} align="center">
-              <Checkbox
-                label="אחרי שקיעה"
-                checked={document.afterSunset ?? false}
-                onChange={(e) =>
-                  updateDocument({ ...document, afterSunset: e.currentTarget.checked })
+                  data={['בלמ"ס', "שמור"]}
+                  allowDeselect={false}
+                />
+              </div>
+              <TextInput
+                label="הנדון"
+                value={document.title ?? ""}
+                onChange={(e) => update({ title: e.currentTarget.value })}
+                error={
+                  document.title?.endsWith(".") ? "אין בסוף הנדון נקודה" : ""
                 }
               />
-            </Flex>
-          </Flex>
-          <Tooltip label="נמענים לפעולה">
-            <TagsInput
-              mt="xs"
-              label="אל"
-              placeholder="בה״ד 1 - מגמת נחשון - גדוד ארז - מ״פ גולן - סרן ישראל ישראלי"
-              leftSection={<FontAwesome icon="at" />}
-              value={document?.to ?? []}
-              onChange={(to) => updateDocument({ ...document, to })}
-              data={people}
-              error={findPersonListErrors(document.to ?? [])}
-            />
-          </Tooltip>
-          <Tooltip label="נמענים לידיעה">
-            <TagsInput
-              my="xs"
-              label="דע (לחצו על אנטר כדי להוסיף)"
-              placeholder="בה״ד 1 - מגמת נחשון - גדוד ארז - מפקדת צוות 16 - סגן ישראלה ישראלית"
-              leftSection={<FontAwesome icon="at" />}
-              value={document?.da ?? []}
-              onChange={(da) => updateDocument({ ...document, da })}
-              data={people}
-              error={findPersonListErrors(document.da ?? [])}
-            />
-          </Tooltip>
-          <Switch
-            mt="xs"
-            label="מיועד לאזרחים?"
-            checked={document.forCivillians ?? false}
-            onChange={(e) =>
-              updateDocument({
-                ...document,
-                forCivillians: e.currentTarget.checked,
-              })
-            }
-          />
-          {templates[document.type].parameters.map((p, pIndex) => (
-            <ParameterEditor
-              key={pIndex}
-              p={p}
-              isTutorial={isTutorial}
-              value={(document?.parameters ?? {})[p.name] ?? ""}
-              onChange={(value) => {
-                updateDocument({
-                  ...document,
-                  parameters: {
-                    ...document.parameters,
-                    [p.name]: value,
-                  },
-                })
-              }}
-            />
-          ))}
-          {!settings.fullName && (
-            <Alert
-              mt="xs"
-              icon={<FontAwesome icon="exclamation" />}
-              color="red"
-            >
-              יש למלא שם מלא{" "}
-              <Anchor
-                style={{ fontSize: "inherit" }}
-                href="/settings"
-                onClick={(e) => {
-                  e.preventDefault()
-                  navigate("/settings")
-                }}
-              >
-                בהגדרות
-              </Anchor>{" "}
-              כדי שיופיע במסמכים!
-            </Alert>
-          )}
-          {settings.signature === undefined && (
-            <Alert
-              mt="xs"
-              icon={<FontAwesome icon="exclamation" />}
-              color="red"
-            >
-              יש להעלות חתימה{" "}
-              <Anchor
-                style={{ fontSize: "inherit" }}
-                href="/settings"
-                onClick={(e) => {
-                  e.preventDefault()
-                  navigate("/settings")
-                }}
-              >
-                בהגדרות
-              </Anchor>{" "}
-              כדי שתופיע במסמכים!
-            </Alert>
-          )}
-          <Switch
-            mt="xs"
-            label="עריכת הגדרות מיוחדות (שינויים מההגדרות הכלליות למסמך הספציפי)"
-            checked={document.overrideSettings ?? false}
-            onChange={(e) =>
-              updateDocument({
-                ...document,
-                overrideSettings: e.currentTarget.checked,
-              })
-            }
-          />
-          {document.overrideSettings && (
-            <SettingsEditor
-              globalSettings={settings}
-              setGlobalSettings={setGlobalSettings}
-              settings={document.settings ?? {}}
-              setSettings={(newSettings) =>
-                updateDocument({ ...document, settings: newSettings })
+              <div className="field-row">
+                <DatePickerInput
+                  value={document.date ? new Date(document.date) : null}
+                  onChange={(date) => update({ date: date?.toISOString() })}
+                  label="תאריך"
+                  placeholder="בחירת תאריך"
+                  valueFormat="D [ב]MMMM YYYY"
+                  highlightToday
+                  clearable
+                />
+                <Checkbox
+                  className="field-aligned"
+                  label="אחרי שקיעה"
+                  checked={document.afterSunset ?? false}
+                  onChange={(e) =>
+                    update({ afterSunset: e.currentTarget.checked })
+                  }
+                />
+              </div>
+              <Switch
+                label="מיועד לאזרחים"
+                checked={document.forCivillians ?? false}
+                onChange={(e) =>
+                  update({ forCivillians: e.currentTarget.checked })
+                }
+              />
+            </Section>
+
+            <Section title="נמענים">
+              <TagsInput
+                label="אל (נמענים לפעולה)"
+                placeholder={
+                  document.to?.length
+                    ? undefined
+                    : "בה״ד 1 - מגמת נחשון - גדוד ארז - מ״פ גולן - סרן ישראל ישראלי"
+                }
+                value={document.to ?? []}
+                onChange={(to) => update({ to })}
+                data={people}
+                error={findPersonListErrors(document.to ?? [])}
+              />
+              <TagsInput
+                label="דע (נמענים לידיעה)"
+                description="לחצו על אנטר כדי להוסיף"
+                placeholder={
+                  document.da?.length
+                    ? undefined
+                    : "בה״ד 1 - מגמת נחשון - גדוד ארז - מפקדת צוות 16 - סגן ישראלה ישראלית"
+                }
+                value={document.da ?? []}
+                onChange={(da) => update({ da })}
+                data={people}
+                error={findPersonListErrors(document.da ?? [])}
+              />
+            </Section>
+
+            {template && template.parameters.length > 0 && (
+              <Section title="תוכן">
+                {template.parameters.map((p) => (
+                  <ParameterEditor
+                    key={`${document.type}/${p.name}`}
+                    p={p}
+                    isTutorial={isTutorial}
+                    value={document.parameters?.[p.name] ?? ""}
+                    onChange={(value, isDefault) =>
+                      updateParameter(p.name, value, isDefault)
+                    }
+                  />
+                ))}
+              </Section>
+            )}
+
+            {!settings.fullName && (
+              <MissingSetting>
+                יש למלא שם מלא כדי שיופיע במסמכים.
+              </MissingSetting>
+            )}
+            {settings.signature === undefined && (
+              <MissingSetting>
+                יש להעלות חתימה כדי שתופיע במסמכים.
+              </MissingSetting>
+            )}
+
+            <Switch
+              className="override-settings"
+              label="הגדרות מיוחדות למסמך הזה"
+              description="שינויים מההגדרות הכלליות, שחלים רק על המסמך הזה"
+              checked={document.overrideSettings ?? false}
+              onChange={(e) =>
+                update({ overrideSettings: e.currentTarget.checked })
               }
             />
-          )}
-          </Container>
-          {showPreview && (
-            <Box
-              className="document-col"
-              flex={1}
-              w={{ base: "100%", lg: "auto" }}
-              style={{
-                maxWidth: 1200,
-                paddingRight: 40,
-                paddingLeft: 40,
-                paddingBottom: 20,
-              }}
-            >
-              <div style={{ textAlign: "center" }}>
-                <h2 style={{ textAlign: "center" }}>תצוגה מקדימה</h2>
-                <Flex justify="center" align="center" mb="md" gap="md">
-                  <Switch
-                    label="מצב לילה"
-                    checked={invertColors}
-                    onChange={(e) => setInvertColors(e.currentTarget.checked)}
-                  />
-                  <ActionIcon.Group>
-                    <ActionIcon variant="default" onClick={() => setZoom(z => Math.max(z - 10, 20))}>
-                      <FontAwesome icon="minus" />
-                    </ActionIcon>
-                    <Box px="sm" style={{ display: 'flex', alignItems: 'center', borderTop: '1px solid var(--mantine-color-default-border)', borderBottom: '1px solid var(--mantine-color-default-border)', backgroundColor: 'var(--mantine-color-default)' }}>
-                      {zoom}%
-                    </Box>
-                    <ActionIcon variant="default" onClick={() => setZoom(z => Math.min(z + 10, 300))}>
-                      <FontAwesome icon="plus" />
-                    </ActionIcon>
-                  </ActionIcon.Group>
-                </Flex>
-                {(os === "ios" || os === "undetermined") && (
-                  <p style={{ textAlign: "center" }}>
-                    התצוגה המקדימה באייפונים ואייפדים מציגה רק את העמוד הראשון.
-                  </p>
-                )}
-                {previewSvg === null ? (
-                  <Loader mt="xs" />
-                ) : (
-                  <div
-                    ref={previewContainerRef}
-                    style={{
-                      marginTop: 10,
-                      width: "100%",
-                      maxHeight: "80vh",
-                      overflow: "auto",
-                      backgroundColor: "var(--mantine-color-default-hover)",
-                      padding: "20px 10px",
-                      borderRadius: 10,
-                      boxSizing: "border-box",
-                    }}
-                  >
-                    <div
-                      style={{
-                        width: `${zoom}%`,
-                        margin: "0 auto",
-                        filter: invertColors ? "invert(1) hue-rotate(180deg)" : "none",
-                      }}
-                      dangerouslySetInnerHTML={{
-                        __html: `<style>.preview-svg-container svg { width: 100% !important; height: auto !important; display: block; background-color: white; filter: drop-shadow(0 4px 8px rgba(0,0,0,0.1)); border: 1px solid var(--mantine-color-default-border); margin-bottom: 20px; }\n.preview-svg-container svg:last-child { margin-bottom: 0; }</style><div class="preview-svg-container">${previewSvg}</div>`
-                      }}
-                    />
-                  </div>
-                )}
-              </div>
-            </Box>
-          )}
-        </Flex>
-      )}
-    </>
+            {document.overrideSettings && (
+              <SettingsEditor
+                globalSettings={settings}
+                setGlobalSettings={setGlobalSettings}
+                settings={document.settings ?? {}}
+                setSettings={(newSettings) => update({ settings: newSettings })}
+              />
+            )}
+          </div>
+        </div>
+        {showPreview && (
+          <div className="editor-column editor-preview" ref={previewColumn}>
+            <Preview
+              document={document}
+              parameters={template?.parameters ?? NO_PARAMETERS}
+              people={people}
+              update={update}
+              updateParameterAt={updateParameterAt}
+              scroller={previewColumn}
+            />
+          </div>
+        )}
+      </div>
+    </div>
   )
 }
 
-export default DocumentPage
+const DocumentPage = () => {
+  const { document: documentName = "" } = useParams()
+  const [status] = useState(() => {
+    const documents = getLocalStorage<OCDocuments>("Documents")
+    const document = documents[documentName]
+    if (!document) {
+      showFailureMessage(`המסמך "${documentName}" לא קיים!`)
+      return "missing"
+    }
+    // Backwards compatibility with string da's.
+    if (typeof document.da === "string") {
+      document.da = (document.da as string).split(",").map((x) => x.trim())
+      setLocalStorage("Documents", documents)
+    }
+    return "ready"
+  })
+
+  return status === "missing" ? (
+    <Navigate to="/" replace />
+  ) : (
+    <DocumentEditor documentName={documentName} />
+  )
+}
+
+// Every document has an editor of its own, so that moving between two documents
+// never shows the text of one of them inside the other.
+const KeyedDocumentPage = () => {
+  const { document } = useParams()
+  return <DocumentPage key={document} />
+}
+
+export default KeyedDocumentPage

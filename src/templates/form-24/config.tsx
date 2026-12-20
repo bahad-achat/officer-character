@@ -2,9 +2,11 @@ import { TemplateInfo } from "../../typst";
 import { Anchor } from "@mantine/core";
 import { onlySpecificAllowed } from "../../errorChecking";
 import typstCode from "./template.typ?raw";
+import riskManagementCode from "../risk-management/template.typ?raw";
 
 export const config: TemplateInfo = {
-  typstPreamble: typstCode,
+  // This template calls risk-management, which has to be defined before it.
+  typstPreamble: riskManagementCode + "\n\n" + typstCode,
   name: "נספח 24",
     group: "צה״לי",
     color: "#287233",

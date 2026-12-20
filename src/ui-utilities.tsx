@@ -1,20 +1,20 @@
 import { notifications } from "@mantine/notifications"
-import FontAwesome from "./components/FontAwesome"
+import Icon from "./components/Icon"
 
 export const showSuccessMessage = (successMessage: string) => {
   notifications.show({
-    title: "הפעולה בוצעה בהצלחה!",
+    title: "הפעולה בוצעה",
     color: "green",
-    icon: <FontAwesome icon="check" />,
+    icon: <Icon icon="check" />,
     message: successMessage,
   })
 }
 
 export const showFailureMessage = (failureMessage: string) => {
   notifications.show({
-    title: "שגיאה!",
+    title: "משהו השתבש",
     color: "red",
-    icon: <FontAwesome icon="exclamation" />,
+    icon: <Icon icon="exclamation" />,
     message: failureMessage,
   })
 }

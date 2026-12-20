@@ -1,61 +1,38 @@
-import { ActionIcon, Tooltip } from "@mantine/core"
-import { useNavigate } from "react-router-dom"
-import FontAwesome, { FontAwesomeIcon } from "./FontAwesome"
+import { Link, useLocation } from "react-router-dom"
 
-const LINKS: { label: string; icon: FontAwesomeIcon; url: string }[] = [
-  {
-    label: "מסמכים",
-    icon: "file-lines",
-    url: "/documents",
-  },
-  {
-    label: "מקראות",
-    icon: "book-bookmark",
-    url: "/readings",
-  },
-  {
-    label: "הגדרות",
-    icon: "gear",
-    url: "/settings",
-  },
+const LINKS = [
+  { label: "מסמכים", url: "/" },
+  { label: "מקראות", url: "/readings" },
+  { label: "מדריך כתיבה", url: "/guide" },
+  { label: "הגדרות", url: "/settings" },
 ]
 
 const Header = () => {
-  const navigate = useNavigate()
+  const { pathname } = useLocation()
+  const isDocument = pathname.startsWith("/documents/")
+  const isCurrent = (url: string) =>
+    url === "/"
+      ? pathname === "/" || pathname.startsWith("/documents")
+      : pathname.startsWith(url)
 
   return (
-    <div
-      className="header"
-      style={{
-        width: "100%",
-        height: 60,
-        display: "flex",
-        alignItems: "center",
-        flex: "none",
-      }}
-    >
-      <img
-        className="header-logo"
-        src="/logo.png"
-        height={45}
-        style={{ marginInline: 10, cursor: "pointer" }}
-        onClick={() => navigate("/")}
-      />
-      <h3>דמות הקצין</h3>
-
-      {LINKS.map((link, index) => (
-        <Tooltip label={link.label} key={index}>
-          <ActionIcon
-            color="dark"
-            size="lg"
-            mr="xs"
-            onClick={() => navigate(link.url)}
+    <header className="header" data-document={isDocument || undefined}>
+      <Link to="/" className="header-brand" aria-label="דמות הקצין">
+        <img src="/logo.png" alt="" width={36} height={36} />
+        <span>דמות הקצין</span>
+      </Link>
+      <nav className="header-nav">
+        {LINKS.map(({ label, url }) => (
+          <Link
+            key={url}
+            to={url}
+            aria-current={isCurrent(url) ? "page" : undefined}
           >
-            <FontAwesome icon={link.icon} />
-          </ActionIcon>
-        </Tooltip>
-      ))}
-    </div>
+            {label}
+          </Link>
+        ))}
+      </nav>
+    </header>
   )
 }
 

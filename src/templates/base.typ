@@ -5,6 +5,8 @@
 #let sex-state = state("sex")
 #let author-state = state("author")
 #let post-signature-state = state("post-signature")
+#let author-name() = context author-state.final()
+#let after-signature(body) = post-signature-state.update(body)
 #let s(male-text, female-text) = (
   context if sex-state.final() == "זכר" {
     male-text

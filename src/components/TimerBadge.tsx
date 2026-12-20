@@ -1,5 +1,5 @@
 import { Badge } from "@mantine/core"
-import FontAwesome from "./FontAwesome"
+import Icon from "./Icon"
 import { useInterval, useLocalStorage } from "@mantine/hooks"
 import { OCSessionStatistics } from "../models"
 import { useEffect, useState } from "react"
@@ -25,7 +25,7 @@ const TimerBadge = () => {
   }
 
   return (
-    <Badge mr="xs" color="green" leftSection={<FontAwesome icon="clock" />}>
+    <Badge color="gray" leftSection={<Icon icon="clock" size={14} />}>
       זמן למידה:{" "}
       {formatMinutes(
         (now.getTime() - new Date(sessionStatistics.startDate).getTime()) /

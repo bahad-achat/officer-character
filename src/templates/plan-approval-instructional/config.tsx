@@ -1,8 +1,10 @@
 import { TemplateInfo } from "../../typst";
 import typstCode from "./template.typ?raw";
+import planApprovalCode from "../plan-approval/template.typ?raw";
 
 export const config: TemplateInfo = {
-  typstPreamble: typstCode,
+  // This template calls plan-approval, which has to be defined before it.
+  typstPreamble: planApprovalCode + "\n\n" + typstCode,
   group: "בה״די",
     name: "אישור תוכניות הדרכתיות",
     color: "green",

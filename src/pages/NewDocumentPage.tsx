@@ -6,7 +6,7 @@ const NewDocumentPage = () => {
   const navigate = useNavigate()
 
   useEffect(() => {
-    navigate("/documents", { state: { create: Object.fromEntries(params) } })
+    navigate("/", { state: { create: Object.fromEntries(params) } })
   }, [navigate])
 
   return <></>

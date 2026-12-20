@@ -1,12 +1,8 @@
 import { Button, ButtonGroup, Loader, Switch, Tooltip } from "@mantine/core"
 import Container from "../components/Container"
-import FontAwesome from "../components/FontAwesome"
-import {
-  getLocalStorage,
-  setLocalStorage,
-  useCurrentUser,
-  useLocalStorage,
-} from "../hooks"
+import Icon from "../components/Icon"
+import { getLocalStorage, setLocalStorage, useLocalStorage } from "../hooks"
+import { useCurrentUser } from "../useCurrentUser"
 import { GoogleAuthProvider, signInWithPopup, signOut } from "firebase/auth"
 import { auth, firestore } from "../firebase"
 import { doc, getDoc, setDoc } from "firebase/firestore"
@@ -72,9 +68,11 @@ const SettingsPage = () => {
 
   return (
     <Container>
-      <h1 style={{ textAlign: "center" }}>הגדרות</h1>
+      <div className="page-header">
+        <h1>הגדרות</h1>
+      </div>
       <SettingsEditor settings={settings} setSettings={setSettings} />
-      <h3 style={{ marginTop: 10, textAlign: "center" }}>שימוש באתר</h3>
+      <h3 className="group-title">שימוש באתר</h3>
       <Switch
         label="מצב הדרכה (הסברים על כל שדה ותיקון שגיאות)"
         checked={isTutorial}
@@ -87,14 +85,13 @@ const SettingsPage = () => {
         onChange={(e) => setShowPreview(e.currentTarget.checked)}
       />
 
-      {!offline && (
-        <h3 style={{ marginTop: 10, textAlign: "center" }}>סנכרון</h3>
-      )}
+      {!offline && <h3 className="group-title">סנכרון</h3>}
       {loadingCurrentUser && <Loader />}
       {!loadingCurrentUser && !currentUser && !offline && (
         <Button
           fullWidth
-          leftSection={<FontAwesome kind="brands" icon="google" />}
+          variant="default"
+          leftSection={<Icon icon="google" />}
           mt="xs"
           onClick={() => signInWithPopup(auth, google)}
         >
@@ -106,14 +103,31 @@ const SettingsPage = () => {
           <ButtonGroup orientation="vertical" mt="xs" mb="md">
             <Tooltip label="שומר את כל המסמכים בצורה לא מוצפנת בשרתים של גוגל ומוחק את המסמכים ששמורים שם כרגע. משתמשים אחרים לא יכולים לראות את המסמכים. בנוסף שומר את ההגדרות. החתימה לא נשמרת בשרת.">
               <Button
+                variant="default"
                 loading={uploading}
-                leftSection={<FontAwesome icon="floppy-disk" />}
+                leftSection={<Icon icon="floppy-disk" />}
                 onClick={async () => {
                   setUploading(true)
                   const data: any = {
                     documents: getLocalStorage("Documents"),
                   }
-                  const fieldsToSync = ["rank", "jobTitle", "slogan", "senderDetails", "fullName", "logos", "sex", "signatureWidth", "useDavidCLM", "compact", "lineDistance", "preset", "pluga", "greeting", "authorBorder"]
+                  const fieldsToSync = [
+                    "rank",
+                    "jobTitle",
+                    "slogan",
+                    "senderDetails",
+                    "fullName",
+                    "logos",
+                    "sex",
+                    "signatureWidth",
+                    "useDavidCLM",
+                    "compact",
+                    "lineDistance",
+                    "preset",
+                    "pluga",
+                    "greeting",
+                    "authorBorder",
+                  ]
 
                   for (const key of fieldsToSync) {
                     const typedKey = key as keyof Settings
@@ -139,7 +153,8 @@ const SettingsPage = () => {
             </Tooltip>
             <Tooltip label="מוסיף את כל המסמכים שנשמרו במשתמש גוגל ומעדכן את ההגדרות.">
               <Button
-                leftSection={<FontAwesome icon="rotate" />}
+                variant="default"
+                leftSection={<Icon icon="rotate" />}
                 loading={downloading}
                 onClick={async () => {
                   setDownloading(true)
@@ -154,8 +169,24 @@ const SettingsPage = () => {
                           })
 
                           const newSettings = { ...settings }
-                          const fieldsToSync = ["rank", "jobTitle", "slogan", "senderDetails", "fullName", "logos", "sex", "signatureWidth", "useDavidCLM", "compact", "lineDistance", "preset", "pluga", "greeting", "authorBorder"]
-                          
+                          const fieldsToSync = [
+                            "rank",
+                            "jobTitle",
+                            "slogan",
+                            "senderDetails",
+                            "fullName",
+                            "logos",
+                            "sex",
+                            "signatureWidth",
+                            "useDavidCLM",
+                            "compact",
+                            "lineDistance",
+                            "preset",
+                            "pluga",
+                            "greeting",
+                            "authorBorder",
+                          ]
+
                           for (const key of fieldsToSync) {
                             if (data[key] !== undefined) {
                               newSettings[key as keyof Settings] = data[key]
@@ -179,7 +210,8 @@ const SettingsPage = () => {
               </Button>
             </Tooltip>
             <Button
-              leftSection={<FontAwesome icon="right-from-bracket" />}
+              variant="default"
+              leftSection={<Icon icon="right-from-bracket" />}
               onClick={() => signOut(auth)}
             >
               התנתקות
@@ -187,11 +219,12 @@ const SettingsPage = () => {
           </ButtonGroup>
         </>
       )}
-      <h3 style={{ marginTop: 10, textAlign: "center" }}>כלים למפתחים</h3>
+      <h3 className="group-title">כלים למפתחים</h3>
       <Button.Group orientation="vertical" my="xs">
         <Button
-          leftSection={<FontAwesome icon="download" />}
+          leftSection={<Icon icon="download" />}
           fullWidth
+          variant="default"
           onClick={() => {
             const a = window.document.createElement("a")
             a.style.display = "none"
@@ -208,8 +241,10 @@ const SettingsPage = () => {
           הורדת ה-Local Storage
         </Button>
         <Button
-          leftSection={<FontAwesome icon="trash" />}
+          leftSection={<Icon icon="trash" />}
           fullWidth
+          variant="default"
+          c="red"
           onClick={() =>
             modals.openConfirmModal({
               title: "אנא וודאו את פעולתכם",
@@ -219,13 +254,12 @@ const SettingsPage = () => {
               onConfirm: () => localStorage.clear(),
             })
           }
-          color="red"
         >
           מחיקת ה-Local Storage
         </Button>
         <Dropzone
           accept={["application/json"]}
-          style={{ textAlign: "center" }}
+          className="drop drop-attached"
           multiple={false}
           onDrop={async (files) => {
             if (files.length === 0) {
@@ -243,12 +277,8 @@ const SettingsPage = () => {
               onConfirm: () => setLocalStorageCopy(data),
             })
           }}
-          styles={{ root: { borderTopRightRadius: 0, borderTopLeftRadius: 0 } }}
         >
-          <FontAwesome
-            icon="upload"
-            props={{ style: { marginInlineEnd: 5 } }}
-          />{" "}
+          <Icon icon="upload" />
           העלאת ה-Local Storage
         </Dropzone>
       </Button.Group>
@@ -268,13 +298,12 @@ const SettingsPage = () => {
             })
           }
         }}
-        mb="xs"
-        style={{ textAlign: "center" }}
+        className="drop"
       >
-        <FontAwesome icon="upload" props={{ style: { marginInlineEnd: 10 } }} />
+        <Icon icon="upload" />
         גררו לכאן פורמט נוסף של מסמך כדי להוסיף אותו או לחצו כדי לבחור
       </Dropzone>
-      <p style={{ opacity: 0.6, textAlign: "center", marginBottom: 10 }}>
+      <p className="version">
         גרסת האתר: {new Date(version.date).toLocaleString("he-il")}
       </p>
     </Container>

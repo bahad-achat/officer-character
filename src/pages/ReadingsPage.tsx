@@ -1,54 +1,51 @@
-import { Button, Tooltip } from "@mantine/core"
+import { Link } from "react-router-dom"
 import Container from "../components/Container"
-import FontAwesome from "../components/FontAwesome"
-import { useNavigate } from "react-router-dom"
+import Icon from "../components/Icon"
 import { setLocalStorage } from "../hooks"
 import { OCPracticeInfo, OCSessionStatistics } from "../models"
 
-const ReadingsPage = () => {
-  const navigate = useNavigate()
-
-  return (
-    <Container>
-      <h1 style={{ textAlign: "center" }}>מקראות</h1>
-      <Button.Group orientation="vertical">
-        {/* <Tooltip label="30 דקות לענות על 25 שאלות אקראיות מהמאגר!">
-          <Button leftSection={<FontAwesome icon="stopwatch" />}>מבחן</Button>
-        </Tooltip> */}
-        <Tooltip label="מענה על שאלות אקראיות מהמאגר ללא הגבלת זמן/טעויות">
-          <Button
-            leftSection={<FontAwesome icon="dumbbell" />}
-            onClick={() => {
-              setLocalStorage("Session Statistics", {
-                startDate: new Date().toString(),
-              } as OCSessionStatistics)
-              setLocalStorage("Practice Info", {
-                remainingQuestionIndices: [],
-                autoRestart: true,
-              } as OCPracticeInfo)
-              navigate("/readings/practice")
-            }}
-          >
-            תרגול כללי
-          </Button>
-        </Tooltip>
-        <Tooltip label="מענה על שאלות אקראיות מהמאגר של פרק ספציפי ללא הגבלת זמן/טעויות">
-          <Button
-            leftSection={<FontAwesome icon="bookmark" />}
-            onClick={() => navigate("/readings/chapters")}
-          >
-            תרגול לפי פרק
-          </Button>
-        </Tooltip>
-        {/* <Button
-          leftSection={<FontAwesome icon="chart-simple" />}
-          onClick={() => navigate("/readings/statistics")}
-        >
-          סטטיסטיקות
-        </Button> */}
-      </Button.Group>
-    </Container>
-  )
+const startPractice = () => {
+  setLocalStorage("Session Statistics", {
+    startDate: new Date().toString(),
+  } as OCSessionStatistics)
+  setLocalStorage("Practice Info", {
+    remainingQuestionIndices: [],
+    autoRestart: true,
+  } as OCPracticeInfo)
 }
+
+const ReadingsPage = () => (
+  <Container>
+    <div className="page-header">
+      <h1>מקראות</h1>
+    </div>
+    <ul className="list">
+      <li>
+        <Link
+          className="row row-tall"
+          to="/readings/practice"
+          onClick={startPractice}
+        >
+          <Icon icon="dumbbell" />
+          <span className="row-text">
+            <span className="row-name">תרגול כללי</span>
+            <span>שאלות אקראיות מכל המאגר, ללא הגבלת זמן או טעויות</span>
+          </span>
+          <Icon icon="chevron-left" />
+        </Link>
+      </li>
+      <li>
+        <Link className="row row-tall" to="/readings/chapters">
+          <Icon icon="bookmark" />
+          <span className="row-text">
+            <span className="row-name">תרגול לפי פרק</span>
+            <span>שאלות אקראיות מפרק אחד, ללא הגבלת זמן או טעויות</span>
+          </span>
+          <Icon icon="chevron-left" />
+        </Link>
+      </li>
+    </ul>
+  </Container>
+)
 
 export default ReadingsPage

@@ -15,7 +15,7 @@
     
     #v(-0.75em)
 
-    #context { s("מגיש: ", "מגישה: ") + author-state.final() }
+    #{ s("מגיש: ", "מגישה: ") + author-name() }
 
     #v(-0.75em)
 

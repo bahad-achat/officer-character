@@ -1,21 +1,12 @@
-import {
-  createTypstCompiler,
-  preloadRemoteFonts,
-  TypstCompiler,
-  createTypstRenderer,
-  TypstRenderer
-} from "@myriaddreamin/typst.ts"
-import { getLocalStorage, setLocalStorage } from "./hooks"
+import { getLocalStorage } from "./hooks"
 import { JSONContent } from "@tiptap/react"
-import { FontAwesomeIcon } from "./components/FontAwesome"
+import { IconName } from "./components/Icon"
 import { Settings } from "./pages/SettingsPage"
 import { getDefaultJobTitle, getDefaultRank, getDefaultSenderDetails, OCDocument } from "./models"
-import { formatJewishDateInHebrew, toJewishDate } from "jewish-date"
+import { getDateParts } from "./dates"
 import { showFailureMessage } from "./ui-utilities"
-import { ENGLISH_MONTHS } from "./utilities"
-import { disableDefaultFontAssets } from "@myriaddreamin/typst.ts/dist/esm/options.init.mjs"
-import { getTemplates } from "./pages/DocumentsPage"
-import { offline } from "./config"
+import { getTemplates } from "./templateRegistry"
+import { TypstClient } from "./typstClient"
 
 import { TEMPLATES, LIBRARY_CODE } from "./templates"
 
@@ -29,76 +20,49 @@ export const TYPE_TO_EXTENSION: Record<string, string> = {
 
 declare global {
   interface Window {
-    typstCompiler?: TypstCompiler
-    typstRenderer?: TypstRenderer
+    typstCompiler?: TypstClient
     fetchedImages?: Map<string, string>
   }
 }
 
-const lastSources = new Map<string, string>();
-const cachedAddSource = (compiler: TypstCompiler, path: string, content: string) => {
-  if (lastSources.get(path) !== content) {
-    compiler.addSource(path, content);
-    lastSources.set(path, content);
+const lastShadows = new Map<string, string>()
+const cachedMapShadowBase64 = (
+  compiler: TypstClient,
+  path: string,
+  base64Str: string,
+) => {
+  if (lastShadows.get(path) !== base64Str) {
+    compiler.mapShadow(
+      path,
+      Uint8Array.from(window.atob(base64Str), (c) => c.charCodeAt(0)),
+    )
+    lastShadows.set(path, base64Str)
   }
 }
 
-const lastShadows = new Map<string, string>();
-const cachedMapShadowBase64 = (compiler: TypstCompiler, path: string, base64Str: string) => {
-  if (lastShadows.get(path) !== base64Str) {
-    const binaryStr = window.atob(base64Str)
-    const len = binaryStr.length
-    const bytes = new Uint8Array(len)
-    for (let j = 0; j < len; j++) {
-      bytes[j] = binaryStr.charCodeAt(j)
-    }
-    compiler.mapShadow(path, bytes);
-    lastShadows.set(path, base64Str);
-  }
-}
+let setTypstReady: (compiler: TypstClient) => void
+export const typstReady = new Promise<TypstClient>((resolve) => {
+  setTypstReady = resolve
+})
 
 export const initializeTypst = async () => {
-  setLocalStorage("Initializing Typst", true)
   try {
-    const compiler = createTypstCompiler()
-    await compiler.init({
-      beforeBuild: [
-        disableDefaultFontAssets(),
-        preloadRemoteFonts([
-          "/resources/fonts/DavidCLM-Bold.otf",
-          "/resources/fonts/DavidCLM-BoldItalic.otf",
-          "/resources/fonts/DavidCLM-Medium.otf",
-          "/resources/fonts/DavidCLM-MediumItalic.otf",
-          "/resources/fonts/DavidLibre-Bold.ttf",
-          "/resources/fonts/DavidLibre-Medium.ttf",
-          "/resources/fonts/DavidLibre-Regular.ttf",
-        ]),
-      ],
-      getModule: () =>
-        window.matchMedia("(display-mode: standalone)").matches || offline
-          ? "/resources/typst_ts_web_compiler_bg.wasm"
-          : "https://cdn.jsdelivr.net/npm/@myriaddreamin/typst-ts-web-compiler@0.7.0/pkg/typst_ts_web_compiler_bg.wasm",
-    })
-    compiler.addSource("/lib.typ", LIBRARY_CODE)
-    const pngData = await (await fetch("/logo.png")).arrayBuffer()
-    compiler.mapShadow("/assets/logo.png", new Uint8Array(pngData))
-    const idfLogoData = await (await fetch("/idf-logo.png")).arrayBuffer()
-    compiler.mapShadow("/assets/idf-logo.png", new Uint8Array(idfLogoData))
+    const fetchBytes = async (url: string) =>
+      new Uint8Array(await (await fetch(url)).arrayBuffer())
 
-    const renderer = createTypstRenderer()
-    await renderer.init({
-      getModule: () =>
-        window.matchMedia("(display-mode: standalone)").matches || offline
-          ? "/resources/typst_ts_renderer_bg.wasm"
-          : "https://cdn.jsdelivr.net/npm/@myriaddreamin/typst-ts-renderer@0.7.0/pkg/typst_ts_renderer_bg.wasm",
-    })
-    window.typstRenderer = renderer
+    const [compiler, logo, idfLogo] = await Promise.all([
+      TypstClient.create(),
+      fetchBytes("/logo.png"),
+      fetchBytes("/idf-logo.png"),
+    ])
+    compiler.addSource("/lib.typ", LIBRARY_CODE)
+    compiler.mapShadow("/assets/logo.png", logo)
+    compiler.mapShadow("/assets/idf-logo.png", idfLogo)
     window.typstCompiler = compiler
+    setTypstReady(compiler)
   } catch (e) {
     console.error("Failed to initialize typst:", e)
     alert("שגיאה בטעינת המערכת, אנא רעננו את העמוד.")
-  } finally {
-    setLocalStorage("Initializing Typst", false)
   }
 }
 
@@ -169,6 +133,10 @@ export const tiptapToTypst = (d: JSONContent): string => {
     return result
   }
 
+  if (d.type === "hardBreak") {
+    return "#linebreak()"
+  }
+
   if (d.type === "text") {
     let text = typstEscape(d.text ?? "")
     for (const mark of d.marks ?? []) {
@@ -218,13 +186,23 @@ export const tiptapToTypst = (d: JSONContent): string => {
   }
 
   if (d.type === "table") {
-    const columnCount = d.content![0].content!.length
+    const columnCount = d.content![0].content!.reduce(
+      (sum, cell) => sum + (cell.attrs?.colspan ?? 1),
+      0,
+    )
     return (
       `#table(columns: ${columnCount} * (1fr,),` +
       d.content
         ?.map((child) =>
           child.content
-            ?.map((child) => "[" + tiptapToTypst(child) + "]")
+            ?.map((child) => {
+              const colspan = child.attrs?.colspan ?? 1
+              const rowspan = child.attrs?.rowspan ?? 1
+              const content = "[" + tiptapToTypst(child) + "]"
+              return colspan > 1 || rowspan > 1
+                ? `table.cell(colspan: ${colspan}, rowspan: ${rowspan})${content}`
+                : content
+            })
             .join(","),
         )
         .join(",") +
@@ -243,7 +221,7 @@ export interface TemplateParameter {
   name: string
   label: string
   placeholder?: string
-  icon?: FontAwesomeIcon
+  icon?: IconName
   lines?: number
   isTypst?: boolean
   isImage?: boolean
@@ -256,7 +234,7 @@ export interface TemplateParameter {
 }
 
 export interface TemplateButton {
-  icon: FontAwesomeIcon
+  icon: IconName
   label: string
   onClick: (parameters: any) => Promise<void>
 }
@@ -274,7 +252,8 @@ export interface TemplateInfo {
 export const TEMPLATE_GROUPS = ["כללי", "צה״לי", "בה״די", "בה״די - אלון"]
 export { TEMPLATES }
 
-export const compileDocument = async (document: OCDocument, format: "pdf" | "vector" = "pdf") => {
+/** Gives the compiler everything the document needs, for any output format. */
+const prepareDocument = async (document: OCDocument) => {
   const settings = {
     ...getLocalStorage<Settings>("Settings"),
     ...(document.overrideSettings ? (document.settings ?? {}) : {}),
@@ -290,21 +269,7 @@ export const compileDocument = async (document: OCDocument, format: "pdf" | "vec
       ? `signature.${settings.signatureExtension ?? "png"}`
       : "",
   }
-  if (document.date) {
-    const date = new Date(document.date)
-    const hebDateObj = document.afterSunset
-      ? new Date(date.getTime() + 24 * 60 * 60 * 1000)
-      : date
-    const hebdate = formatJewishDateInHebrew(toJewishDate(hebDateObj))
-      .replace("חשון", "מרחשוון")
-      .split(" ")
-    parameters.hebdate = [hebdate[0], "ב" + hebdate[1], hebdate[2]]
-    parameters.engdate = [
-      date.getDate().toString(),
-      "ב" + ENGLISH_MONTHS[date.getMonth()],
-      date.getFullYear().toString(),
-    ]
-  }
+  Object.assign(parameters, getDateParts(document))
 
   const compiler = window.typstCompiler
   if (!compiler) {
@@ -319,7 +284,7 @@ export const compileDocument = async (document: OCDocument, format: "pdf" | "vec
       )
     }
   } catch (ignored) {}
-  cachedAddSource(compiler, "/parameters.json", JSON.stringify(parameters))
+  compiler.addSource("/parameters.json", JSON.stringify(parameters))
   const templateParameters = JSON.parse(
     JSON.stringify(document.parameters ?? {}),
   )
@@ -380,14 +345,12 @@ export const compileDocument = async (document: OCDocument, format: "pdf" | "vec
   }
 
   if (templates[document.type].typstPreamble) {
-    cachedAddSource(compiler, 
-      "/lib.typ",
+    compiler.addSource("/lib.typ",
       LIBRARY_CODE + "\n\n" + templates[document.type].typstPreamble,
     )
   }
 
-  cachedAddSource(compiler, 
-    "/templateParameters.json",
+  compiler.addSource("/templateParameters.json",
     JSON.stringify(templateParameters),
   )
   const logos = []
@@ -430,40 +393,112 @@ export const compileDocument = async (document: OCDocument, format: "pdf" | "vec
     return getDefault(settings);
   };
 
-  cachedAddSource(compiler, 
-    "/main.typ",
+  const layout = {
+    logos,
+    jobTitle: getOverridableField("jobTitle", getDefaultJobTitle),
+    senderDetails: getOverridableField("senderDetails", getDefaultSenderDetails),
+    rank: getOverridableField("rank", getDefaultRank),
+    sex: settings.sex ?? "זכר",
+    signatureWidth: settings.signatureWidth ?? 4,
+    useDavidCLM: settings.useDavidCLM ?? false,
+    lineDistance: settings.lineDistance ?? 1.5,
+    greeting: settings.greeting ?? "שלום רב",
+    authorBorder: settings.authorBorder ?? false,
+    slogan: settings.slogan ?? "",
+  }
+
+  compiler.addSource("/main.typ",
     `
   #import "lib.typ": *
   
   #show: if not-idf-document.at("${document.type}", default: none) == none { idf-document.with(
     author: ${JSON.stringify(settings.fullName ?? "")},
-    job-title: ${JSON.stringify(getOverridableField("jobTitle", getDefaultJobTitle))},
-    sender-details: ${JSON.stringify(getOverridableField("senderDetails", getDefaultSenderDetails))},
-    rank: ${JSON.stringify(getOverridableField("rank", getDefaultRank))},
-    sex: ${JSON.stringify(settings.sex ?? "זכר")},
+    job-title: ${JSON.stringify(layout.jobTitle)},
+    sender-details: ${JSON.stringify(layout.senderDetails)},
+    rank: ${JSON.stringify(layout.rank)},
+    sex: ${JSON.stringify(layout.sex)},
     logos: (${logos.length > 0 ? logos.map((v) => JSON.stringify(v)).join(", ") + "," : ""}),
-    signature-width: ${settings.signatureWidth ?? 4},
-    use-david-clm: ${settings.useDavidCLM ?? false},
-    line-distance: ${settings.lineDistance ?? 1.5},
-    greeting: ${JSON.stringify(settings.greeting ?? "שלום רב")},
-    author-border: ${settings.authorBorder ?? false},
-    slogan: ${JSON.stringify(settings.slogan ?? "")},
+    signature-width: ${layout.signatureWidth},
+    use-david-clm: ${layout.useDavidCLM},
+    line-distance: ${layout.lineDistance},
+    greeting: ${JSON.stringify(layout.greeting)},
+    author-border: ${layout.authorBorder},
+    slogan: ${JSON.stringify(layout.slogan)},
     ..json("parameters.json")
   ) } else { (body) => body }
   
   #${document.type}(..json("templateParameters.json"))
         `.trim(),
   )
-  try {
-    const result = await compiler.compile({
-      format: (format === "vector" ? 0 : 1) as any,
-      mainFilePath: "/main.typ",
-      diagnostics: "none",
-    })
-    return result.result
-  } catch (e) {
-    showFailureMessage(
-      `אוי לא! הייתה שגיאה במהלך הכנת המסמך, אנא צלמו את זה ושלחו למפתחים:\n${e}`,
-    )
+
+  return {
+    compiler,
+    parameters,
+    layout,
+    typstPreamble: templates[document.type].typstPreamble ?? "",
   }
 }
+
+export type PreparedDocument = NonNullable<
+  Awaited<ReturnType<typeof prepareDocument>>
+>
+
+const showCompilationFailure = (e: unknown) =>
+  showFailureMessage(
+    `אוי לא! הייתה שגיאה במהלך הכנת המסמך, אנא צלמו את זה ושלחו למפתחים:\n${e}`,
+  )
+
+/**
+ * Evaluates the document's template and returns its content as a JSON tree,
+ * which lets us build a Word file without rewriting every template.
+ */
+export const queryWordContent = (document: OCDocument) =>
+  window.typstCompiler?.exclusive(() => runWordQuery(document))
+
+const runWordQuery = async (document: OCDocument) => {
+  const prepared = await prepareDocument(document)
+  if (!prepared) {
+    return
+  }
+  const { compiler, layout, parameters, typstPreamble } = prepared
+
+  // Contextual values only exist after layout, so here they're given directly.
+  const overrides = `
+#let s(male-text, female-text) = ${layout.sex === "זכר" ? "male-text" : "female-text"}
+#let author-name() = ${typstEscape(parameters.author).slice(1)}
+#let after-signature(body) = [#metadata(body) <word-after-signature>]
+`
+  compiler.addSource("/word-lib.typ",
+    LIBRARY_CODE + overrides + typstPreamble,
+  )
+  compiler.addSource("/word.typ",
+    `#import "word-lib.typ": *
+#metadata(${document.type}(..json("templateParameters.json"))) <word-body>`,
+  )
+
+  try {
+    const content = await compiler.query<any[]>("/word.typ", "<word-body>")
+    return { prepared, content: content[0] }
+  } catch (e) {
+    showCompilationFailure(e)
+  }
+}
+
+const compileWith = <T,>(
+  document: OCDocument,
+  compile: (compiler: TypstClient) => Promise<T>,
+) =>
+  window.typstCompiler?.exclusive(async () => {
+    try {
+      const prepared = await prepareDocument(document)
+      return prepared && (await compile(prepared.compiler))
+    } catch (e) {
+      showCompilationFailure(e)
+    }
+  })
+
+export const compilePdf = (document: OCDocument) =>
+  compileWith(document, (compiler) => compiler.compilePdf("/main.typ"))
+
+export const renderPreview = (document: OCDocument) =>
+  compileWith(document, (compiler) => compiler.renderPreview("/main.typ"))

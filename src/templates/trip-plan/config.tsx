@@ -1,5 +1,4 @@
 import { TemplateInfo } from "../../typst";
-import { renderMap } from "../../maps";
 import { downloadText } from "../../utilities";
 import typstCode from "./template.typ?raw";
 
@@ -65,6 +64,7 @@ export const config: TemplateInfo = {
           longitude: getLatLong(x.coordinates)![1],
         }))
 
+      const { renderMap } = await import("../../maps")
       let mapImage = await renderMap(width, height, center, zoom, points)
       mapImage = mapImage.split(",")[1]
       window.typstCompiler!.mapShadow(

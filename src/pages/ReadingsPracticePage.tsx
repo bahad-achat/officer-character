@@ -9,7 +9,7 @@ import { questions } from "../questions"
 import { shuffle } from "../utilities"
 import { Alert, Badge, Button, Tooltip } from "@mantine/core"
 import Container from "../components/Container"
-import FontAwesome from "../components/FontAwesome"
+import Icon from "../components/Icon"
 import ReadingsSessionSummary from "../components/ReadingsSessionSummary"
 import TimerBadge from "../components/TimerBadge"
 
@@ -155,43 +155,40 @@ const ReadingsPracticePage = () => {
   }
 
   return (
-    <Container style={{ marginTop: 20 }}>
-      <div style={{ textAlign: "center", marginBottom: 20 }}>
-        <Badge leftSection={<FontAwesome icon="circle-question" />}>
-          שאלה {currentQuestionIndex + 1}
-        </Badge>
-        <Badge
-          mr="xs"
-          color="red"
-          leftSection={
-            practiceStatistics.streak && practiceStatistics.streak >= 5 ? (
-              <FontAwesome icon="fire" />
-            ) : undefined
-          }
-        >
-          רצף: {practiceStatistics.streak ?? 0}
-        </Badge>
-        <Badge
-          mr="xs"
-          color="pink"
-          leftSection={<FontAwesome icon="hourglass-start" />}
-        >
-          נותרו {practiceInfo.remainingQuestionIndices.length} שאלות
-        </Badge>
-        <TimerBadge />
-        {currentQuestionCorrect + currentQuestionFail !== 0 && (
-          <Tooltip label="מאזן מענה עבר על השאלה הזו">
-            <Badge
-              variant="default"
-              mr="xs"
-              style={{ fontFamily: "monospace" }}
-            >
-              {currentQuestionCorrect}{" "}
-              <FontAwesome icon="check" props={{ style: { marginLeft: 10 } }} />
-              {currentQuestionFail} <FontAwesome icon="xmark" />
-            </Badge>
-          </Tooltip>
-        )}
+    <Container>
+      <div className="question">
+        <div className="badges">
+          <Badge leftSection={<Icon icon="circle-question" size={14} />}>
+            שאלה {currentQuestionIndex + 1}
+          </Badge>
+          <Badge
+            color="orange"
+            leftSection={
+              practiceStatistics.streak && practiceStatistics.streak >= 5 ? (
+                <Icon icon="fire" size={14} />
+              ) : undefined
+            }
+          >
+            רצף: {practiceStatistics.streak ?? 0}
+          </Badge>
+          <Badge
+            color="gray"
+            leftSection={<Icon icon="hourglass-start" size={14} />}
+          >
+            נותרו {practiceInfo.remainingQuestionIndices.length} שאלות
+          </Badge>
+          <TimerBadge />
+          {currentQuestionCorrect + currentQuestionFail !== 0 && (
+            <Tooltip label="מאזן מענה עבר על השאלה הזו">
+              <Badge variant="default">
+                <span className="balance">
+                  {currentQuestionCorrect} <Icon icon="check" size={14} />
+                  {currentQuestionFail} <Icon icon="xmark" size={14} />
+                </span>
+              </Badge>
+            </Tooltip>
+          )}
+        </div>
         <h2>{currentQuestion.prompt}</h2>
         {answers.filter((answer) => answer.correct).length > 1 && (
           <p>סמנו את כל התשובות הנכונות</p>
@@ -215,9 +212,9 @@ const ReadingsPracticePage = () => {
             showCorrect &&
             (answer.correct || selectedAnswers.includes(answerIndex)) ? (
               answer.correct ? (
-                <FontAwesome icon="check" />
+                <Icon icon="check" />
               ) : (
-                <FontAwesome icon="xmark" />
+                <Icon icon="xmark" />
               )
             ) : undefined
           }
@@ -247,7 +244,7 @@ const ReadingsPracticePage = () => {
         </Button>
       ))}
       {correct && (
-        <Alert color="green" icon={<FontAwesome icon="check" />}>
+        <Alert color="green" icon={<Icon icon="check" />}>
           תשובה נכונה!
         </Alert>
       )}
@@ -255,7 +252,7 @@ const ReadingsPracticePage = () => {
         <Button
           mt="md"
           fullWidth
-          rightSection={<FontAwesome icon="arrow-left" />}
+          rightSection={<Icon icon="arrow-left" />}
           onClick={nextQuestion}
         >
           לשאלה הבאה
@@ -264,7 +261,8 @@ const ReadingsPracticePage = () => {
         <Button
           mt="md"
           fullWidth
-          leftSection={<FontAwesome icon="flag-checkered" />}
+          variant="default"
+          leftSection={<Icon icon="flag-checkered" />}
           onClick={() => setPracticeInfo({ remainingQuestionIndices: [] })}
         >
           סיום הלמידה
@@ -275,11 +273,12 @@ const ReadingsPracticePage = () => {
         href="https://docs.google.com/forms/d/e/1FAIpQLSdkf4HfSKKy3J7LQ_4udnreYr_ODxxVzZdGiZw7GoJbWEaZQw/viewform?usp=header"
         target="_blank"
         mt="md"
-        leftSection={<FontAwesome icon="flag" />}
-        color="red"
+        leftSection={<Icon icon="flag" />}
+        variant="subtle"
+        color="gray"
         fullWidth
       >
-        דיווח על בעייה בשאלה
+        דיווח על בעיה בשאלה
       </Button>
     </Container>
   )

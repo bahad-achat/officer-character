@@ -5,6 +5,7 @@ import { VitePWA } from "vite-plugin-pwa"
 
 // https://vitejs.dev/config/
 export default defineConfig({
+  worker: { format: "es" },
   optimizeDeps: {
     exclude: [
       "@myriaddreamin/typst-ts-web-compiler",
@@ -29,7 +30,9 @@ export default defineConfig({
     VitePWA({
       registerType: "autoUpdate",
       workbox: {
-        globPatterns: ["**/*.{js,css,html,png,ttf,wasm}"],
+        // The old site is a separate page, with files of its own.
+        navigateFallbackDenylist: [/^\/old(\/|$)/],
+        globPatterns: ["**/*.{js,css,html,png,webp,ttf,wasm}"],
         maximumFileSizeToCacheInBytes: 50000000,
         runtimeCaching: [
           {

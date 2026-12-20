@@ -4,16 +4,15 @@
     #box(height: 18cm, image(map-image))
   ]
 
-  #let point-counter = counter("point-counter")
-  #point-counter.step()
-  #for section in sections [
+  #for (section-index, section) in sections.enumerate() [
+    #let first-point = 1 + sections.slice(0, section-index).map(s => s.at("points", default: ()).len()).sum(default: 0)
     #eval(section.at("description", default: ""), mode: "markup")
-    #context enum(
-      start: point-counter.get().at(0),
+    #enum(
+      start: first-point,
       ..section.at("points", default: ()).enumerate().map(((index, point)) => enum.item[
         #let point-split = point.at("coordinates", default: "").split(",").map((x) => x.trim())
 
-        *נ״צ #(point-counter.get().at(0) + index): #point.at("name", default: "")*
+        *נ״צ #(first-point + index): #point.at("name", default: "")*
         #h(1fr)
         #if point-split.len() == 2 [
           #link("https://ul.waze.com/ul?ll=" + str(point-split.at(0)) + "%2C" + str(point-split.at(-1)) + "&navigate=yes")[Waze]
@@ -24,6 +23,5 @@
         #eval(point.at("description", default: ""), mode: "markup")
       ])
     )
-    #point-counter.update(c => c + section.at("points", default: ()).len())
   ]
 ]

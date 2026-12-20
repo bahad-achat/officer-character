@@ -1,4 +1,5 @@
 import * as L from "leaflet"
+import "leaflet/dist/leaflet.css"
 // @ts-ignore
 import leafletImage from "leaflet-image"
 

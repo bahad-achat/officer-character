@@ -1,6 +1,6 @@
 import { Alert, Anchor } from "@mantine/core"
 import { canonical, getLocalStorageCopy } from "../utilities"
-import FontAwesome from "./FontAwesome"
+import Icon from "./Icon"
 
 const MigrationStart = () => {
   if (
@@ -15,7 +15,7 @@ const MigrationStart = () => {
       flex="none"
       mt="xs"
       color="yellow"
-      icon={<FontAwesome icon="exclamation" />}
+      icon={<Icon icon="exclamation" />}
     >
       <p>
         האתר עבר לכתובת אחרת!{" "}

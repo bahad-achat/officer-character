@@ -1,50 +1,33 @@
-import {
-  ActionIcon,
-  Alert,
-  Autocomplete,
-  Button,
-  Chip,
-  TextInput,
-  Tooltip,
-} from "@mantine/core"
-import { modals } from "@mantine/modals"
-import { useEffect, useState } from "react"
-import { useLocation, useNavigate } from "react-router-dom"
-import FontAwesome from "../components/FontAwesome"
-import { getLocalStorage, useLocalStorage } from "../hooks"
-import { OCDocuments } from "../models"
-import Container from "../components/Container"
+import { Anchor, Button, Select, TextInput } from "@mantine/core"
 import { Dropzone } from "@mantine/dropzone"
-import { TEMPLATE_GROUPS, TemplateInfo, TEMPLATES } from "../typst"
+import { modals } from "@mantine/modals"
+import { useEffect, useMemo, useState } from "react"
+import { Link, useLocation, useNavigate } from "react-router-dom"
+import Container from "../components/Container"
+import Icon from "../components/Icon"
+import OldSiteLink from "../components/OldSiteLink"
+import { getLocalStorage, useLocalStorage } from "../hooks"
+import { OCDocument, OCDocuments } from "../models"
+import { formatFullDate, formatRelativeDate } from "../relativeDate"
+import {
+  getNameToTemplateMap,
+  getTemplates,
+  getTemplatesByGroup,
+} from "../templateRegistry"
+import { TEMPLATE_GROUPS } from "../typst"
+import { showFailureMessage } from "../ui-utilities"
+import {
+  isWordFile,
+  loadWordImport,
+  showSkippedImages,
+  showWordImportFailure,
+  WORD_MIME_TYPE,
+} from "../word"
 
-export const getTemplates = () => {
-  return {
-    ...TEMPLATES,
-    ...getLocalStorage<Record<string, TemplateInfo>>("Custom Formats"),
-  }
-}
+// With only a few documents, the search is just another thing to look at.
+const MIN_DOCUMENTS_FOR_SEARCH = 5
 
-export const getNameToTemplateMap = (templates: {
-  [key: string]: TemplateInfo
-}) => {
-  const result: Record<string, string> = {}
-  for (const key in templates) {
-    result[templates[key].name] = key
-  }
-  return result
-}
-
-export const getTemplatesByGroup = () => {
-  const templatesByGroup: Record<string, string[]> = {}
-  const templates = getTemplates()
-  for (const template in templates) {
-    if (!templatesByGroup[templates[template].group]) {
-      templatesByGroup[templates[template].group] = []
-    }
-    templatesByGroup[templates[template].group].push(template)
-  }
-  return templatesByGroup
-}
+const documentUrl = (name: string) => `/documents/${encodeURIComponent(name)}`
 
 const CreateDocumentModal = ({
   setDocuments,
@@ -57,79 +40,91 @@ const CreateDocumentModal = ({
   name?: string
   kind?: string
 }) => {
-  const [kind, setKind] = useState(initialKind ?? "")
+  const templates = getTemplates()
+  const templatesByGroup = getTemplatesByGroup()
+  const [type, setType] = useState<string | null>(
+    getNameToTemplateMap(templates)[initialKind ?? ""] ?? null,
+  )
   const [name, setName] = useState(initialName ?? "")
   const navigate = useNavigate()
 
-  const templates = getTemplates()
-  const templatesByGroup = getTemplatesByGroup()
-  const nameToTemplateMap = getNameToTemplateMap(templates)
+  const exists = documents[name] !== undefined
+  const disabled = name.trim() === "" || exists || type === null
 
   const submit = () => {
+    if (disabled) {
+      return
+    }
     setDocuments({
       ...documents,
-      [name]: {
-        type: nameToTemplateMap[kind],
-        modificationDate: new Date().toISOString(),
-      },
+      [name]: { type, modificationDate: new Date().toISOString() },
     })
     modals.closeAll()
-    navigate(`/documents/${name}`)
-  }
-
-  let error: string | undefined
-
-  if (name === "") {
-    error = "יש לבחור שם למסמך!"
-  } else if (documents[name] !== undefined) {
-    error = "מסמך עם שם כזה כבר קיים!"
-  } else if (nameToTemplateMap[kind] === undefined) {
-    error = "יש לבחור סוג למסמך!"
+    navigate(documentUrl(name))
   }
 
   return (
-    <>
+    <form
+      onSubmit={(e) => {
+        e.preventDefault()
+        submit()
+      }}
+    >
       <TextInput
         data-autofocus
         value={name}
         onChange={(e) => setName(e.currentTarget.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault()
-            submit()
-          }
-        }}
-        label="שם מסמך"
-        leftSection={<FontAwesome icon="file-lines" />}
+        label="שם המסמך"
+        error={exists ? "מסמך עם שם כזה כבר קיים" : undefined}
       />
-      <Autocomplete
-        mt="xs"
-        leftSection={<FontAwesome icon="file-lines" />}
-        value={kind}
-        onChange={(v) => setKind(v)}
+      <Select
+        mt="md"
+        value={type}
+        onChange={setType}
         data={TEMPLATE_GROUPS.map((group) => ({
           group,
-          items: templatesByGroup[group]
+          items: (templatesByGroup[group] ?? [])
             .sort((a, b) => templates[a].name.localeCompare(templates[b].name))
-            .map((item) => templates[item].name),
+            .map((item) => ({ value: item, label: templates[item].name })),
         }))}
         label="סוג"
+        placeholder="בחירת סוג מסמך"
+        searchable
+        nothingFoundMessage="אין סוג מסמך כזה"
       />
-      <Button
-        fullWidth
-        mt="xs"
-        leftSection={<FontAwesome icon="plus" />}
-        onClick={submit}
-        disabled={error !== undefined}
-      >
+      <Button fullWidth mt="lg" type="submit" disabled={disabled}>
         יצירת המסמך
       </Button>
-      {error && (
-        <Alert color="yellow" mt="xs" icon={<FontAwesome icon="exclamation" />}>
-          {error}
-        </Alert>
-      )}
-    </>
+    </form>
+  )
+}
+
+const DocumentRow = ({
+  name,
+  document,
+  typeName,
+}: {
+  name: string
+  document: OCDocument
+  typeName?: string
+}) => {
+  const date = new Date(document.modificationDate)
+
+  return (
+    <li>
+      <Link className="row" to={documentUrl(name)}>
+        <Icon icon="file-lines" />
+        <span className="row-name">{name}</span>
+        <span className="row-type">{typeName}</span>
+        <time
+          className="row-date"
+          dateTime={isNaN(date.getTime()) ? undefined : date.toISOString()}
+          title={formatFullDate(date)}
+        >
+          {formatRelativeDate(date)}
+        </time>
+      </Link>
+    </li>
   )
 }
 
@@ -138,12 +133,13 @@ const DocumentsPage = () => {
     key: "Documents",
     defaultValue: {},
   })
+  const [search, setSearch] = useState("")
   const navigate = useNavigate()
   const location = useLocation()
 
   const createDocument = (kind?: string, name?: string) =>
     modals.open({
-      title: "יצירת מסמך חדש",
+      title: "מסמך חדש",
       children: (
         <CreateDocumentModal
           documents={documents}
@@ -161,76 +157,139 @@ const DocumentsPage = () => {
     }
   }, [location])
 
-  const templates = getTemplates()
+  const importWordDocument = async (file: File) => {
+    try {
+      const { importFromWord, htmlToEditorContent } = await loadWordImport()
+      const { html, skippedImages } = await importFromWord(file)
+      const content = JSON.stringify(htmlToEditorContent(html))
+
+      const baseName = file.name.split(".").slice(0, -1).join(".")
+      const existing = getLocalStorage<OCDocuments>("Documents")
+      let name = baseName
+      for (let i = 2; existing[name] !== undefined; i++) {
+        name = `${baseName} (${i})`
+      }
+      setDocuments((d) => ({
+        ...d,
+        [name]: {
+          type: "work",
+          modificationDate: new Date().toISOString(),
+          parameters: { content },
+        },
+      }))
+      showSkippedImages(skippedImages)
+      return name
+    } catch (e) {
+      showWordImportFailure(e)
+    }
+  }
+
+  const importFiles = async (files: File[]) => {
+    if (files.length === 1 && isWordFile(files[0])) {
+      const name = await importWordDocument(files[0])
+      if (name !== undefined) {
+        navigate(documentUrl(name))
+      }
+      return
+    }
+
+    for (const file of files) {
+      if (isWordFile(file)) {
+        await importWordDocument(file)
+        continue
+      }
+      try {
+        const document = JSON.parse(await file.text())
+        setDocuments((d) => ({
+          ...d,
+          [file.name.split(".").slice(0, -1).join(".")]: document,
+        }))
+      } catch (e) {
+        console.error("Failed to import a backup", e)
+        showFailureMessage(`הקובץ "${file.name}" אינו גיבוי תקין של מסמך.`)
+      }
+    }
+  }
+
+  // A document is most likely opened next, so its editor is loaded ahead.
+  useEffect(() => {
+    import("./DocumentPage")
+  }, [])
+
+  const templates = useMemo(getTemplates, [])
+  const names = useMemo(() => {
+    const lastEdited = (name: string) =>
+      new Date(documents[name].modificationDate).getTime() || 0
+    return Object.keys(documents).sort((a, b) => lastEdited(b) - lastEdited(a))
+  }, [documents])
+  const typeName = (name: string) => templates[documents[name].type]?.name
+  const query = search.trim()
+  const shownNames = names.filter(
+    (name) => name.includes(query) || typeName(name)?.includes(query),
+  )
 
   return (
-    <Container style={{ textAlign: "center" }}>
-      <h1
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
-        מסמכים
-        <Tooltip label="מסמך חדש">
-          <ActionIcon mr="xs" onClick={() => createDocument()} color="green">
-            <FontAwesome icon="plus" />
-          </ActionIcon>
-        </Tooltip>
-      </h1>
-      <div style={{ overflow: "auto" }}>
-        {Object.keys(documents)
-          .sort(
-            (a, b) =>
-              new Date(documents[b].modificationDate).getTime() -
-              new Date(documents[a].modificationDate).getTime(),
-          )
-          .map((documentName, index) => (
-            <Chip
-              display="inline-block"
-              size="lg"
-              ml={10}
-              mb={10}
-              key={index}
-              icon={<FontAwesome icon="file-lines" />}
-              checked
-              onClick={() =>
-                navigate(`/documents/${encodeURIComponent(documentName)}`)
-              }
-              color={
-                documents[documentName].type
-                  ? templates[documents[documentName].type]?.color
-                  : undefined
-              }
-              styles={{ label: { lineHeight: "12px" } }}
-            >
-              <span style={{ fontSize: 16 }}>{documentName}</span>
-              <br />
-              <span style={{ fontSize: 10, opacity: 0.6 }}>
-                {templates[documents[documentName].type]?.name}
-              </span>
-            </Chip>
-          ))}
+    <Container wide>
+      <div className="page-header">
+        <h1>מסמכים</h1>
+        <Button
+          size="md"
+          onClick={() => createDocument()}
+          leftSection={<Icon icon="plus" />}
+        >
+          מסמך חדש
+        </Button>
       </div>
+      {names.length === 0 ? (
+        <div className="empty">
+          <h2>עדיין אין כאן מסמכים</h2>
+          <p>
+            באתר תוכלו לכתוב מסמכים בצורה נוחה והוא יעזור לכם לייצר אותם עם
+            כתיבה צבאית נכונה. צרו מסמך חדש, או קראו קודם את{" "}
+            <Anchor component={Link} to="/guide" fz="inherit">
+              מדריך הכתיבה
+            </Anchor>
+            .
+          </p>
+        </div>
+      ) : (
+        <>
+          {names.length >= MIN_DOCUMENTS_FOR_SEARCH && (
+            <TextInput
+              mb="md"
+              size="md"
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.currentTarget.value)}
+              leftSection={<Icon icon="search" />}
+              placeholder="חיפוש לפי שם או סוג"
+              aria-label="חיפוש מסמך"
+            />
+          )}
+          <ul className="list">
+            {shownNames.map((name) => (
+              <DocumentRow
+                key={name}
+                name={name}
+                document={documents[name]}
+                typeName={typeName(name)}
+              />
+            ))}
+            {shownNames.length === 0 && (
+              <li className="list-empty">לא נמצא מסמך עם השם או הסוג הזה</li>
+            )}
+          </ul>
+        </>
+      )}
       <Dropzone
-        accept={["application/json"]}
-        onDrop={async (files) => {
-          for (const file of files) {
-            const content = await file.text()
-            const document = JSON.parse(content)
-            setDocuments((d) => ({
-              ...d,
-              [file.name.split(".").slice(0, -1).join(".")]: document,
-            }))
-          }
-        }}
-        mb="xs"
-        style={{ textAlign: "center" }}
+        className="drop"
+        accept={["application/json", WORD_MIME_TYPE]}
+        onDrop={importFiles}
       >
-        <FontAwesome icon="upload" props={{ style: { marginInlineEnd: 10 } }} />
-        גררו לכאן גיבוי של מסמך כדי להוסיף אותו או לחצו כדי לבחור
+        <Icon icon="upload" />
+        הוספת קובץ Word או גיבוי: גררו לכאן או לחצו לבחירה
       </Dropzone>
+      <OldSiteLink />
     </Container>
   )
 }

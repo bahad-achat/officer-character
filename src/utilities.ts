@@ -1,3 +1,4 @@
+import { flushDeferred } from "./deferred"
 import { setLocalStorage } from "./hooks"
 
 export const canonical = "write.bahad1.com"
@@ -101,6 +102,7 @@ export const arraysEqual = (a: any[], b: any[]) => {
 }
 
 export const getLocalStorageCopy = () => {
+  flushDeferred()
   const localStorageCopy: any = {}
   for (let i = 0; i < localStorage.length; i++) {
     localStorageCopy[localStorage.key(i)!] = localStorage.getItem(
@@ -111,6 +113,7 @@ export const getLocalStorageCopy = () => {
 }
 
 export const setLocalStorageCopy = (data: any) => {
+  flushDeferred()
   localStorage.clear()
   for (const key in data) {
     setLocalStorage(key, JSON.parse(data[key]))

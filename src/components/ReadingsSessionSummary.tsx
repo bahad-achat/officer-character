@@ -2,7 +2,7 @@ import { Alert, Button } from "@mantine/core"
 import { setLocalStorage, useLocalStorage } from "../hooks"
 import { OCPracticeInfo, OCSessionStatistics } from "../models"
 import { questions } from "../questions"
-import FontAwesome from "./FontAwesome"
+import Icon from "./Icon"
 import Container from "./Container"
 import { useEffect } from "react"
 import { formatMinutes } from "../utilities"
@@ -27,12 +27,14 @@ const ReadingsSessionSummary = () => {
 
   return (
     <Container>
-      <h1 style={{ textAlign: "center" }}>סיכום הלמידה</h1>
+      <div className="page-header">
+        <h1>סיכום הלמידה</h1>
+      </div>
       {sessionStatistics.correct !== undefined && (
         <Alert
-          color="pink"
+          
           mb="xs"
-          icon={<FontAwesome icon="circle-question" />}
+          icon={<Icon icon="circle-question" />}
         >
           סה״כ {sessionStatistics.correct.length} תשובות נכונות ו-
           {Object.keys(sessionStatistics.mistakes ?? {}).length} טעויות.
@@ -40,7 +42,7 @@ const ReadingsSessionSummary = () => {
       )}
       {sessionStatistics.startDate !== undefined &&
         sessionStatistics.endDate !== undefined && (
-          <Alert mb="xs" color="green" icon={<FontAwesome icon="clock" />}>
+          <Alert mb="xs" color="gray" icon={<Icon icon="clock" />}>
             זמן למידה:{" "}
             {formatMinutes(
               (new Date(sessionStatistics.endDate).getTime() -
@@ -54,7 +56,7 @@ const ReadingsSessionSummary = () => {
         const selectedAnswers = sessionStatistics.mistakes![questionIndex]
         return (
           <div key={question}>
-            <h2 style={{ textAlign: "center" }}>
+            <h2 className="summary-question">
               {questions[questionIndex].prompt}
             </h2>
             {questions[questionIndex].answers.map((answer, answerIndex) => (
@@ -77,9 +79,9 @@ const ReadingsSessionSummary = () => {
                 leftSection={
                   answer.correct || selectedAnswers.includes(answerIndex) ? (
                     answer.correct ? (
-                      <FontAwesome icon="check" />
+                      <Icon icon="check" />
                     ) : (
-                      <FontAwesome icon="xmark" />
+                      <Icon icon="xmark" />
                     )
                   ) : undefined
                 }
@@ -99,12 +101,12 @@ const ReadingsSessionSummary = () => {
         )
       })}
       {failedQuestions.length === 0 && (
-        <Alert color="green" icon={<FontAwesome icon="crown" />}>
+        <Alert color="green" icon={<Icon icon="crown" />}>
           אין טעויות!
         </Alert>
       )}
       <Button
-        leftSection={<FontAwesome icon="rotate-left" />}
+        leftSection={<Icon icon="rotate-left" />}
         fullWidth
         my="xl"
         onClick={() => {

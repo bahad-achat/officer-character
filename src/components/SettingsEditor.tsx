@@ -15,7 +15,7 @@ import {
 } from "@mantine/core"
 import { Dropzone } from "@mantine/dropzone"
 import { showSuccessMessage } from "../ui-utilities"
-import FontAwesome from "./FontAwesome"
+import Icon from "./Icon"
 import { Settings } from "../pages/SettingsPage"
 import { useState, useEffect } from "react"
 import { getDefaultRank, getDefaultJobTitle, getDefaultSenderDetails } from "../models"
@@ -91,13 +91,14 @@ const SettingsEditor = ({
             <ActionIcon
               size="xs"
               variant="transparent"
+              aria-label="עריכת התבנית"
               onClick={(e) => {
                 e.preventDefault()
                 e.stopPropagation()
                 handleOverrideCustom()
               }}
             >
-              <FontAwesome icon="pen" />
+              <Icon icon="pen" size={14} />
             </ActionIcon>
           </Tooltip>
         </Group>
@@ -108,10 +109,10 @@ const SettingsEditor = ({
 
   return (
     <>
-      <h3 style={{ marginTop: 10, textAlign: "center" }}>{isDocumentOverride ? "הגדרות מסמך מיוחדות" : "תבניות ומאפיינים"}</h3>
+      <h3 className="group-title">{isDocumentOverride ? "הגדרות מסמך מיוחדות" : "תבניות ומאפיינים"}</h3>
       {!isDocumentOverride && (
-        <div style={{ marginTop: 10 }}>
-          <div style={{ fontSize: 14, fontWeight: 500, marginBottom: 4 }}>תבנית גדודית</div>
+        <div style={{ marginTop: 16 }}>
+          <div className="field-label">תבנית גדודית</div>
           <SegmentedControl
             fullWidth
             data={[
@@ -127,7 +128,7 @@ const SettingsEditor = ({
       )}
       <Collapse in={isDocumentOverride || settings.preset !== "custom"}>
         <TextInput
-          mt="xs"
+          mt="md"
           label="פלוגה"
           placeholder="גולן"
           value={settings.pluga ?? ""}
@@ -179,10 +180,9 @@ const SettingsEditor = ({
           אישור
         </Button>
       </Modal>
-      <h3 style={{ marginTop: 10, textAlign: "center" }}>פרטים אישיים</h3>
+      <h3 className="group-title">פרטים אישיים</h3>
       <TextInput
         label="שם מלא"
-        leftSection={<FontAwesome icon="user-graduate" />}
         value={settings.fullName ?? ""}
         onChange={(e) => {
           const fullName = e.currentTarget.value
@@ -190,9 +190,8 @@ const SettingsEditor = ({
         }}
       />
       <NumberInput
-        mt="xs"
+        mt="md"
         label="רוחב חתימה (ברירת המחדל היא 4)"
-        leftSection={<FontAwesome icon="signature" />}
         value={settings.signatureWidth}
         onChange={(signatureWidth) => {
           if (typeof signatureWidth === "number") {
@@ -203,18 +202,17 @@ const SettingsEditor = ({
       />
       <Select
         data={isDocumentOverride ? [{ value: "default", label: "ברירת מחדל" }, { value: "זכר", label: "זכר" }, { value: "נקבה", label: "נקבה" }] : ["זכר", "נקבה"]}
-        mt="xs"
+        mt="md"
         label="לשון"
-        leftSection={<FontAwesome icon="person-half-dress" />}
         value={settings.sex ?? (isDocumentOverride ? "default" : "זכר")}
         onChange={(sex) => {
           setSettings({ ...settings, sex: sex === "default" ? undefined : (sex ?? "זכר") })
         }}
       />
       <Dropzone
-        mt="xs"
+        mt="md"
         accept={["image/png", "image/jpeg"]}
-        style={{ textAlign: "center" }}
+        className="drop"
         multiple={false}
         onDrop={async (files) => {
           if (files.length === 0) {
@@ -234,24 +232,23 @@ const SettingsEditor = ({
           reader.readAsDataURL(files[0])
         }}
       >
-        <img
-          style={{ maxWidth: "100%", marginTop: 10 }}
-          src={`data:image/${settings.signatureExtension};base64,${settings.signature}`}
-        />
-        <p>
-          <FontAwesome
-            icon="upload"
-            props={{ style: { marginInlineEnd: 5 } }}
-          />{" "}
-          גררו לכאן תמונה של החתימה שלכם או לחצו כדי לבחור
-        </p>
+        {settings.signature !== undefined && (
+          <img
+            className="signature"
+            alt="החתימה הנוכחית"
+            src={`data:image/${settings.signatureExtension};base64,${settings.signature}`}
+          />
+        )}
+        <Icon icon="upload" />
+        גררו לכאן תמונה של החתימה שלכם או לחצו כדי לבחור
       </Dropzone>
       {settings.signature !== undefined && (
         <Button
           fullWidth
-          mt={5}
+          mt="md"
           color="red"
-          leftSection={<FontAwesome icon="trash" />}
+          variant="light"
+          leftSection={<Icon icon="trash" />}
           onClick={() =>
             setSettings({
               ...settings,
@@ -264,7 +261,7 @@ const SettingsEditor = ({
         </Button>
       )}
       <TextInput
-        mt="xs"
+        mt="md"
         label="דרגה"
         placeholder={isDocumentOverride ? (globalSettings?.rank || getDefaultRank(globalSettings!)) : getDefaultRank(settings)}
         value={isCustom ? (settings.rank ?? "") : getDefaultRank(settings)}
@@ -276,7 +273,7 @@ const SettingsEditor = ({
         }}
       />
       <Textarea
-        mt="xs"
+        mt="md"
         label="כותרת תפקיד"
         placeholder={isDocumentOverride ? (globalSettings?.jobTitle || getDefaultJobTitle(globalSettings!)) : getDefaultJobTitle(settings)}
         value={isCustom ? (settings.jobTitle ?? "") : getDefaultJobTitle(settings)}
@@ -289,7 +286,7 @@ const SettingsEditor = ({
         rows={2}
       />
       <Textarea
-        mt="xs"
+        mt="md"
         label="פרטי מוען"
         placeholder={isDocumentOverride ? (globalSettings?.senderDetails || getDefaultSenderDetails(globalSettings!)) : getDefaultSenderDetails(settings)}
         rows={6}
@@ -302,11 +299,10 @@ const SettingsEditor = ({
         }}
       />
       <MultiSelect
-        mt="xs"
+        mt="md"
         label="לוגואים נבחרים"
         disabled={!isCustom}
         styles={{ pill: { direction: "ltr" } }}
-        leftSection={<FontAwesome icon="icons" />}
         placeholder="בחרו לוגואים"
         data={[
           { value: "/logo.png", label: 'בה"ד 1' },
@@ -319,9 +315,9 @@ const SettingsEditor = ({
         onChange={(logos) => setSettings({ ...settings, logos, preset: "custom" })}
       />
       <Dropzone
-        mt="xs"
+        mt="md"
         accept={["image/png", "image/jpeg"]}
-        style={{ textAlign: "center" }}
+        className="drop"
         multiple={false}
         onDrop={async (files) => {
           if (files.length === 0) {
@@ -339,17 +335,12 @@ const SettingsEditor = ({
           reader.readAsDataURL(files[0])
         }}
       >
-        <p>
-          <FontAwesome
-            icon="upload"
-            props={{ style: { marginInlineEnd: 5 } }}
-          />{" "}
-          גררו לכאן תמונה כדי להעלות לוגו חדש
-        </p>
+        <Icon icon="upload" />
+        גררו לכאן תמונה כדי להעלות לוגו חדש
       </Dropzone>
       {((globalSettings?.uploadedLogos ?? settings.uploadedLogos) ?? []).length > 0 && (
-        <div style={{ marginTop: 10 }}>
-          <h4>לוגואים שהועלו:</h4>
+        <div style={{ marginTop: 16 }}>
+          <div className="field-label">לוגואים שהועלו</div>
           {((globalSettings?.uploadedLogos ?? settings.uploadedLogos) ?? []).map((logo) => (
             <Group key={logo.id} mt={5}>
               <img
@@ -380,15 +371,15 @@ const SettingsEditor = ({
                   }
                 }}
               >
-                <FontAwesome icon="trash" />
+                <Icon icon="trash" />
               </ActionIcon>
             </Group>
           ))}
         </div>
       )}
-      <h3 style={{ marginTop: 10, textAlign: "center" }}>עיצוב מסמך</h3>
+      <h3 className="group-title">עיצוב מסמך</h3>
       <TextInput
-        mt="xs"
+        mt="md"
         label="ברכת פתיחה"
         description="השאירו ריק כדי להסיר"
         value={settings.greeting ?? ""}
@@ -398,7 +389,7 @@ const SettingsEditor = ({
         }}
       />
       <TextInput
-        mt="xs"
+        mt="md"
         label="סלוגן"
         description="מופיע בתחתית של כל עמוד"
         value={settings.slogan ?? ""}
@@ -409,12 +400,12 @@ const SettingsEditor = ({
         }}
       />
       {isDocumentOverride ? (
-        <div style={{ marginTop: 10 }}>
-          <div style={{ fontSize: 14, fontWeight: 500, marginBottom: 4 }}>
+        <div style={{ marginTop: 16 }}>
+          <div className="field-label">
             <Group gap="xs">
               <span>שימוש ב-David CLM</span>
               <Tooltip label="מומלץ להפעיל ב-Mac, לינוקס, או דפדפנים שאינם סטנדרטיים כדי להבטיח תצוגה תקינה של הגופן">
-                <div><FontAwesome icon="circle-info" /></div>
+                <div><Icon icon="circle-info" /></div>
               </Tooltip>
             </Group>
           </div>
@@ -433,7 +424,7 @@ const SettingsEditor = ({
         </div>
       ) : (
         <Switch
-          mt="xs"
+          mt="md"
           label={
             <Group gap="xs">
               <span>שימוש ב-David CLM</span>
@@ -443,7 +434,7 @@ const SettingsEditor = ({
                 w={220}
                 withArrow
               >
-                <div><FontAwesome icon="circle-info" /></div>
+                <div><Icon icon="circle-info" /></div>
               </Tooltip>
             </Group>
           }
@@ -454,8 +445,8 @@ const SettingsEditor = ({
         />
       )}
       {isDocumentOverride ? (
-        <div style={{ marginTop: 10 }}>
-          <div style={{ fontSize: 14, fontWeight: 500, marginBottom: 4 }}>מסגרת לפרטי המוען</div>
+        <div style={{ marginTop: 16 }}>
+          <div className="field-label">מסגרת לפרטי המוען</div>
           <SegmentedControl
             fullWidth
             data={[
@@ -471,7 +462,7 @@ const SettingsEditor = ({
         </div>
       ) : (
         <Switch
-          mt="xs"
+          mt="md"
           label="מסגרת לפרטי המוען"
           disabled={!isCustom}
           checked={settings.authorBorder ?? false}
@@ -481,7 +472,7 @@ const SettingsEditor = ({
         />
       )}
       <NumberInput
-        mt="xs"
+        mt="md"
         label="מרווח בין השורות"
         disabled={!isCustom}
         value={settings.lineDistance ?? 1.5}

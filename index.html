@@ -2,12 +2,32 @@
 <html lang="he" dir="rtl">
   <head>
     <meta charset="UTF-8" />
+    <script>
+      // Whoever chose the old site goes straight to it, until they switch back.
+      try {
+        if (
+          localStorage.getItem("Site Version") === '"old"' &&
+          !location.pathname.startsWith("/old")
+        ) {
+          location.replace(
+            "/old/index.html#" + location.pathname + location.search,
+          )
+        }
+      } catch (ignored) {}
+    </script>
     <link rel="icon" type="image/png" href="/logo.png" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0"
+      content="width=device-width, initial-scale=1.0"
     />
     <meta name="description" content="כלים נוחים לקורס קצינים" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Hebrew:wght@400;500;600;700&display=swap"
+    />
     <title>דמות הקצין</title>
   </head>
   <body>

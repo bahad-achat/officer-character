@@ -50,7 +50,7 @@
   + איחלתי לחייל/ת בהצלחה.
   + *העברתי את פורמט סיכום הראיון לידי מש״קית הת״ש בתאריך #submission-date.*
 
-  #post-signature-state.update([
+  #after-signature([
     #rect(width: 100%, inset: 1em)[
       *התייחסות מש״קית הת״ש:* #underline(stroke: black, text(white)[#range(222).map((_) => "_ ").join("")])
 
