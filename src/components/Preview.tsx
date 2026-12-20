@@ -1,8 +1,9 @@
 import { ActionIcon, Button, Loader, Menu, Tooltip } from "@mantine/core"
+import { Editor } from "@tiptap/react"
 import {
   CSSProperties,
   memo,
-  PointerEvent,
+  PointerEvent as ReactPointerEvent,
   ReactNode,
   RefObject,
   useCallback,
@@ -16,27 +17,38 @@ import { OCDocument } from "../models"
 import {
   findField,
   getPageFields,
+  isSpace,
   PageField,
   withoutSpaces,
 } from "../pageFields"
+import { buildStream, getCharBox, getRunTexts } from "../pageText"
 import { renderPreview, TemplateParameter, typstReady } from "../typst"
 import type { Preview as PreviewContent, PreviewPage } from "../typstClient"
 import Icon from "./Icon"
-import { Editor } from "@tiptap/react"
 import PageEditor, { PageEditing } from "./PageEditor"
+import PageTextEditor, { PageTextEditorHandle } from "./PageTextEditor"
 import { EditorRibbon } from "./TypstEditor"
 
 const PREVIEW_DELAY_MS = 350
+const FAST_RENDER_MS = 120
 // How far from the screen a page is drawn, so that scrolling never shows blanks.
 const DRAW_AHEAD = "1000px"
 
-const usePreview = (document: OCDocument) => {
-  const [preview, setPreview] = useState<PreviewContent>()
+type RenderedPreview = PreviewContent & { source: OCDocument }
+
+/**
+ * @param immediate whether to draw every change at once, while the page is
+ * being edited, instead of waiting for a pause in the typing
+ */
+const usePreview = (document: OCDocument, immediate: boolean) => {
+  const [preview, setPreview] = useState<RenderedPreview>()
   const [updating, setUpdating] = useState(false)
   const latest = useRef(document)
   latest.current = document
   const running = useRef(false)
   const mounted = useRef(true)
+  // Short documents are drawn at once, and long ones after a pause in typing.
+  const lastDuration = useRef(0)
 
   useEffect(() => {
     mounted.current = true
@@ -58,9 +70,11 @@ const usePreview = (document: OCDocument) => {
         // The document may change while it is being rendered.
         while (mounted.current && rendered !== latest.current) {
           rendered = latest.current
+          const started = performance.now()
           const result = await renderPreview(rendered)
+          lastDuration.current = performance.now() - started
           if (result && mounted.current) {
-            setPreview(result)
+            setPreview({ ...result, source: rendered })
           }
         }
       } finally {
@@ -69,8 +83,12 @@ const usePreview = (document: OCDocument) => {
       }
     }
 
-    // There's no need to render every letter, so this waits for a short pause.
-    const timer = setTimeout(render, preview ? PREVIEW_DELAY_MS : 0)
+    const timer = setTimeout(
+      render,
+      preview && !immediate && lastDuration.current > FAST_RENDER_MS
+        ? PREVIEW_DELAY_MS
+        : 0,
+    )
     return () => clearTimeout(timer)
   }, [document])
 
@@ -119,17 +137,6 @@ const getRuns = (page: Element) => {
   }
 }
 
-const getPageText = ({ svg }: PreviewPage) =>
-  withoutSpaces(
-    [
-      ...new DOMParser()
-        .parseFromString(`<svg>${svg}</svg>`, "text/html")
-        .querySelectorAll(".tsel"),
-    ]
-      .map((element) => element.textContent)
-      .join(""),
-  )
-
 const findRegion = (
   sheet: Element,
   fields: PageField[],
@@ -138,9 +145,9 @@ const findRegion = (
     target,
     clientX,
     clientY,
-  }: { target: EventTarget; clientX: number; clientY: number },
+  }: { target: EventTarget | null; clientX: number; clientY: number },
 ): Region | undefined => {
-  const element = (target as Element).closest(".typst-text")
+  const element = (target as Element | null)?.closest(".typst-text")
   if (!element || element.closest("a")) {
     return
   }
@@ -235,12 +242,65 @@ const getEditorStyle = ({
     ...(numberWidth && { "--number": cqw(numberWidth) }),
   }) as CSSProperties
 
-const toStyle = ({ left, top, width, height }: Rect) => ({
-  left: `${left * 100}cqw`,
-  top: `${top * 100}cqw`,
-  width: `${width * 100}cqw`,
-  height: `${height * 100}cqw`,
-})
+// The number of letters before every run of a page, without spaces.
+const runStarts = new WeakMap<PreviewPage, number[]>()
+const getRunStarts = (page: PreviewPage) => {
+  let starts = runStarts.get(page)
+  if (!starts) {
+    let count = 0
+    starts = getRunTexts(page).map((text) => {
+      const start = count
+      for (const c of text) {
+        if (!isSpace(c)) {
+          count++
+        }
+      }
+      return start
+    })
+    runStarts.set(page, starts)
+  }
+  return starts
+}
+
+/** The letter of a page under the pointer, or the closest one in its line. */
+const hitTest = (sheet: Element, x: number, y: number) => {
+  const runs = [...sheet.querySelectorAll(".preview-page .typst-text")]
+  let run = (document.elementFromPoint(x, y) as Element | null)?.closest(
+    ".typst-text",
+  )
+  if (!run || !sheet.contains(run)) {
+    let best = Infinity
+    for (const candidate of runs) {
+      const rect = candidate.getBoundingClientRect()
+      if (y < rect.top - 2 || y > rect.bottom + 2) {
+        continue
+      }
+      const distance =
+        x < rect.left ? rect.left - x : x > rect.right ? x - rect.right : 0
+      if (distance < best) {
+        best = distance
+        run = candidate
+      }
+    }
+  }
+  if (!run) {
+    return
+  }
+  const text = run.querySelector(".tsel")?.textContent ?? ""
+  let best = Infinity
+  let result: { char: number; after: boolean } | undefined
+  for (let char = 0; char < text.length; char++) {
+    const box = getCharBox(run, char)
+    const distance =
+      x < box.left ? box.left - x : x > box.right ? x - box.right : 0
+    if (distance < best) {
+      best = distance
+      const middle = (box.left + box.right) / 2
+      result = { char, after: box.rtl ? x < middle : x > middle }
+    }
+  }
+  return result && { run: runs.indexOf(run), ...result }
+}
 
 const PageContent = memo(({ page }: { page: PreviewPage }) => (
   <svg
@@ -253,22 +313,21 @@ const PageContent = memo(({ page }: { page: PreviewPage }) => (
 const Page = memo(
   ({
     page,
+    index,
     scroller,
-    fields,
-    previousPages,
-    onEdit,
+    onPointerDown,
+    onDrawn,
     children,
   }: {
     page: PreviewPage
+    index: number
     scroller: RefObject<HTMLElement>
-    fields: PageField[]
-    previousPages: () => string
-    onEdit: (region: Region) => void
+    onPointerDown: (page: number, event: ReactPointerEvent) => void
+    onDrawn: () => void
     children?: ReactNode
   }) => {
     const ref = useRef<HTMLDivElement>(null)
     const [visible, setVisible] = useState(false)
-    const [hovered, setHovered] = useState<Region>()
 
     useEffect(() => {
       const observer = new IntersectionObserver(
@@ -279,54 +338,16 @@ const Page = memo(
       return () => observer.disconnect()
     }, [])
 
-    // The text may have moved.
-    useEffect(() => setHovered(undefined), [page, fields])
-
-    const isInside = (region: Region | undefined, e: PointerEvent) => {
-      if (!region) {
-        return false
-      }
-      const { left, top, width } = ref.current!.getBoundingClientRect()
-      const x = (e.clientX - left) / width - region.rect.left
-      const y = (e.clientY - top) / width - region.rect.top
-      return (
-        x >= 0 && y >= 0 && x <= region.rect.width && y <= region.rect.height
-      )
-    }
+    useEffect(onDrawn, [visible, page])
 
     return (
       <div ref={ref} className="preview-sheet">
         <div
           className="preview-page"
-          data-editable={hovered !== undefined || undefined}
           style={{ aspectRatio: `${page.width} / ${page.height}` }}
-          onPointerMove={(e) => {
-            if (
-              e.pointerType === "mouse" &&
-              e.buttons === 0 &&
-              !isInside(hovered, e)
-            ) {
-              setHovered(findRegion(ref.current!, fields, previousPages, e))
-            }
-          }}
-          onPointerLeave={() => setHovered(undefined)}
-          onClick={(e) => {
-            // Text can also be selected, to copy it.
-            if (window.getSelection()?.isCollapsed === false) {
-              return
-            }
-            const region =
-              findRegion(ref.current!, fields, previousPages, e) ?? hovered
-            if (region) {
-              setHovered(undefined)
-              onEdit(region)
-            }
-          }}
+          onPointerDown={(e) => onPointerDown(index, e)}
         >
           {visible && <PageContent page={page} />}
-          {hovered && (
-            <div className="page-highlight" style={toStyle(hovered.rect)} />
-          )}
         </div>
         {children}
       </div>
@@ -347,6 +368,9 @@ const SharedShapes = memo(({ shared }: { shared: string }) => (
 const MIN_ZOOM = 20
 const MAX_ZOOM = 300
 
+// These are chosen from a list, and not typed on the page.
+const CHOSEN_KINDS = ["to", "da", "date", "secretness"]
+
 const Preview = ({
   parameters,
   scroller,
@@ -356,40 +380,235 @@ const Preview = ({
   scroller: RefObject<HTMLElement>
 } & Omit<PageEditing, "setActiveEditor">) => {
   const { document } = editing
-  const { preview, updating } = usePreview(document)
-  const fields = useMemo(
-    () => getPageFields(document, parameters),
-    [document, parameters],
-  )
-  const emptyFields = fields.filter((field) => field.blocks.length === 0)
-
-  const latestPages = useRef<PreviewPage[]>([])
-  latestPages.current = preview?.pages ?? []
-  const previousPages = useMemo(
-    () =>
-      latestPages.current.map(
-        (_, index) => () =>
-          latestPages.current.slice(0, index).map(getPageText).join(""),
-      ),
-    [preview?.pages.length],
-  )
-
-  // The page is undefined for an empty field, which isn't on any page.
+  // A field that is typed on the page.
+  const [typing, setTyping] = useState<{
+    key: string
+    start: { letter: number; after: boolean; near: number }
+  }>()
+  // A field that is chosen from a list, or edited next to the page.
   const [edited, setEdited] = useState<{
     page?: number
     key: string
     region?: Region
   }>()
-  const edit = useMemo(
-    () =>
-      latestPages.current.map(
-        (_, page) => (region: Region) =>
-          setEdited({ page, region, key: region.field.key }),
-      ),
-    [preview?.pages.length],
+  const { preview, updating } = usePreview(document, typing !== undefined)
+  const fields = useMemo(
+    () => getPageFields(document, parameters),
+    [document, parameters],
   )
-  const stopEditing = useCallback(() => setEdited(undefined), [])
+  const emptyFields = fields.filter((field) => field.blocks.length === 0)
+  const stream = useMemo(() => buildStream(preview?.pages ?? []), [preview])
+  const fresh = preview?.source === document
   const [activeEditor, setActiveEditor] = useState<Editor | null>(null)
+
+  const container = useRef<HTMLDivElement>(null)
+  const textEditor = useRef<PageTextEditorHandle>(null)
+  // Pages that are drawn, or change their size, move the caret.
+  const [layoutVersion, setLayoutVersion] = useState(0)
+  const relayout = useCallback(() => setLayoutVersion((v) => v + 1), [])
+  useEffect(() => {
+    const observer = new ResizeObserver(relayout)
+    observer.observe(container.current!)
+    return () => observer.disconnect()
+  }, [])
+
+  const stopEditing = useCallback(() => {
+    setTyping(undefined)
+    setEdited(undefined)
+  }, [])
+
+  // The pointer handler doesn't change, so pages don't draw again.
+  const latest = useRef({ fields, stream, typing, pages: preview?.pages ?? [] })
+  latest.current = { fields, stream, typing, pages: preview?.pages ?? [] }
+
+  // Pointer events don't count clicks, so double clicks are counted here.
+  const lastClick = useRef({ time: 0, x: 0, y: 0, count: 0 })
+
+  // Phones open the keyboard only for a field that is focused by the tap
+  // itself, so this one is focused at once, and the editor takes over.
+  const focusTrap = useRef<HTMLTextAreaElement>(null)
+
+  const onPointerDown = useCallback((page: number, e: ReactPointerEvent) => {
+    if (e.button !== 0) {
+      return
+    }
+    const sheet = (e.currentTarget as Element).closest(".preview-sheet")!
+    if (e.pointerType !== "touch") {
+      handlePointer(page, e.nativeEvent, sheet, false)
+      return
+    }
+    // A finger on the page may be scrolling it, so only a tap edits. It is
+    // handled on the click that follows, after the browser moved the focus.
+    const start = { x: e.clientX, y: e.clientY, time: e.timeStamp }
+    const onClick = (click: MouseEvent) => {
+      if (
+        Math.hypot(click.clientX - start.x, click.clientY - start.y) < 10 &&
+        click.timeStamp - start.time < 800
+      ) {
+        handlePointer(page, click, sheet, true)
+      }
+    }
+    window.addEventListener("click", onClick, { once: true, capture: true })
+    // A scroll has no click, so the waiting ends with the next touch.
+    window.addEventListener(
+      "pointerdown",
+      () => window.removeEventListener("click", onClick, { capture: true }),
+      { once: true, capture: true },
+    )
+  }, [])
+
+  const handlePointer = useCallback(
+    (page: number, e: MouseEvent, sheet: Element, touch: boolean) => {
+      const last = lastClick.current
+      const count =
+        e.timeStamp - last.time < 500 &&
+        Math.abs(e.clientX - last.x) < 6 &&
+        Math.abs(e.clientY - last.y) < 6
+          ? (last.count % 3) + 1
+          : 1
+      lastClick.current = {
+        time: e.timeStamp,
+        x: e.clientX,
+        y: e.clientY,
+        count,
+      }
+      const { fields, stream, typing, pages } = latest.current
+      const locate = (x: number, y: number) => {
+        const hit = hitTest(sheet, x, y)
+        if (!hit) {
+          return
+        }
+        const text = getRunTexts(pages[page])[hit.run] ?? ""
+        let { char, after } = hit
+        // A space belongs to the letter next to it.
+        if (isSpace(text[char] ?? "")) {
+          const next = [...text.slice(char)].findIndex((c) => !isSpace(c))
+          if (next !== -1) {
+            char += next
+            after = false
+          } else {
+            while (char > 0 && isSpace(text[char])) {
+              char--
+            }
+            after = true
+          }
+        }
+        let before = 0
+        for (let i = 0; i < char; i++) {
+          if (!isSpace(text[i])) {
+            before++
+          }
+        }
+        const pageLetter = getRunStarts(pages[page])[hit.run] + before
+        return {
+          pageLetter,
+          place: stream.pageStarts[page] + pageLetter,
+          after,
+        }
+      }
+      const at = locate(e.clientX, e.clientY)
+      // The page's own selection would get in the way.
+      e.preventDefault()
+      if (!at) {
+        stopEditing()
+        return
+      }
+      const pageText = stream.text.slice(
+        stream.pageStarts[page],
+        stream.pageStarts[page + 1] ?? stream.text.length,
+      )
+      const match = findField(
+        fields,
+        pageText,
+        () => stream.text.slice(0, stream.pageStarts[page]),
+        at.pageLetter,
+      )
+      if (!match) {
+        stopEditing()
+        return
+      }
+
+      // Dragging selects text, like in any editor, also from the first click.
+      const followDrag = () => {
+        const onMove = (move: PointerEvent) => {
+          const to = locate(move.clientX, move.clientY)
+          if (to) {
+            textEditor.current?.pointer(to.place, to.after, "extend")
+          }
+        }
+        const onUp = () => {
+          window.removeEventListener("pointermove", onMove)
+          window.removeEventListener("pointerup", onUp)
+        }
+        window.addEventListener("pointermove", onMove)
+        window.addEventListener("pointerup", onUp)
+      }
+
+      if (touch && !CHOSEN_KINDS.includes(match.field.kind)) {
+        focusTrap.current?.focus({ preventScroll: true })
+      }
+
+      if (typing?.key === match.field.key && textEditor.current) {
+        textEditor.current.pointer(
+          at.place,
+          at.after,
+          count === 3
+            ? "paragraph"
+            : count === 2
+              ? "word"
+              : e.shiftKey
+                ? "extend"
+                : "set",
+        )
+        if (count === 1 && !touch) {
+          followDrag()
+        }
+        return
+      }
+
+      if (CHOSEN_KINDS.includes(match.field.kind)) {
+        const region = findRegion(
+          sheet,
+          fields,
+          () => stream.text.slice(0, stream.pageStarts[page]),
+          e,
+        )
+        setTyping(undefined)
+        setEdited(region && { page, region, key: match.field.key })
+        return
+      }
+      setEdited(undefined)
+      if (!touch) {
+        followDrag()
+      }
+      setTyping({
+        key: match.field.key,
+        start: {
+          letter: at.place,
+          after: at.after,
+          near: at.place - match.offset,
+        },
+      })
+    },
+    [],
+  )
+
+  // Clicking outside of the pages ends the editing.
+  useEffect(() => {
+    if (!typing) {
+      return
+    }
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Element
+      if (!target.closest(".preview-pages, .page-ribbon, [data-portal]")) {
+        stopEditing()
+      }
+    }
+    window.addEventListener("pointerdown", onPointerDown, true)
+    return () => window.removeEventListener("pointerdown", onPointerDown, true)
+  }, [typing !== undefined])
+
+  const typedField = fields.find((field) => field.key === typing?.key)
   const editedField = fields.find((field) => field.key === edited?.key)
   const editor = edited && editedField && (
     <PageEditor
@@ -398,7 +617,6 @@ const Preview = ({
       setActiveEditor={setActiveEditor}
       field={editedField}
       offset={edited.region?.offset}
-      caretPoint={edited.region?.point}
       style={edited.region && getEditorStyle(edited.region)}
       onClose={stopEditing}
     />
@@ -435,7 +653,7 @@ const Preview = ({
           data-disabled={!activeEditor || undefined}
         >
           <EditorRibbon editor={activeEditor} />
-          {!edited && (
+          {!edited && !typing && (
             <span className="ribbon-hint">לחצו על טקסט בדף כדי לערוך אותו</span>
           )}
         </div>
@@ -463,7 +681,10 @@ const Preview = ({
               {emptyFields.map((field) => (
                 <Menu.Item
                   key={field.key}
-                  onClick={() => setEdited({ key: field.key })}
+                  onClick={() => {
+                    setTyping(undefined)
+                    setEdited({ key: field.key })
+                  }}
                 >
                   {field.label}
                 </Menu.Item>
@@ -506,7 +727,14 @@ const Preview = ({
           </ActionIcon>
         </div>
       </div>
+      <textarea
+        ref={focusTrap}
+        className="page-focus-trap"
+        aria-hidden
+        tabIndex={-1}
+      />
       <div
+        ref={container}
         className="preview-pages"
         data-night={nightMode || undefined}
         // At 100%, the page has its real size, an A4 page on the screen.
@@ -525,14 +753,45 @@ const Preview = ({
               <Page
                 key={index}
                 page={page}
+                index={index}
                 scroller={scroller}
-                fields={fields}
-                previousPages={previousPages[index]}
-                onEdit={edit[index]}
+                onPointerDown={onPointerDown}
+                onDrawn={relayout}
               >
                 {edited?.page === index && editor}
               </Page>
             ))}
+            {typing && typedField && (
+              <PageTextEditor
+                key={typing.key}
+                ref={textEditor}
+                field={typedField}
+                rich={typedField.parameter?.isTypst ?? false}
+                value={
+                  typedField.kind === "title"
+                    ? (document.title ?? "")
+                    : typedField.value
+                }
+                defaultContent={typedField.parameter?.defaultContent}
+                onChange={(value) =>
+                  typedField.kind === "title"
+                    ? editing.update({ title: value })
+                    : editing.updateParameterAt(typedField.path, value)
+                }
+                stream={stream}
+                fresh={fresh}
+                container={container}
+                scroller={scroller}
+                start={typing.start}
+                layoutVersion={layoutVersion}
+                onEditor={setActiveEditor}
+                onUnmapped={() => {
+                  setTyping(undefined)
+                  setEdited({ key: typing.key })
+                }}
+                onClose={stopEditing}
+              />
+            )}
           </>
         ) : (
           <div

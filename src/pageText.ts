@@ -1,0 +1,343 @@
+import { Node as ProseMirrorNode } from "@tiptap/pm/model"
+import { isSpace } from "./pageFields"
+import type { PreviewPage } from "./typstClient"
+
+/**
+ * Editing on the page itself: the page is the document as it is printed, so
+ * the text is typed into an editor that isn't seen, and the caret and the
+ * selection are drawn on the letters of the page.
+ *
+ * Text offsets count every character of a field, with one between paragraphs.
+ */
+
+// ---- The text of the pages
+
+/** The text of every run of letters on a page, in the order they're drawn. */
+const runTexts = new WeakMap<PreviewPage, string[]>()
+export const getRunTexts = (page: PreviewPage) => {
+  let texts = runTexts.get(page)
+  if (!texts) {
+    const parsed = new DOMParser().parseFromString(
+      `<svg>${page.svg}</svg>`,
+      "text/html",
+    )
+    texts = [...parsed.querySelectorAll(".typst-text")].map(
+      (run) => run.querySelector(".tsel")?.textContent ?? "",
+    )
+    runTexts.set(page, texts)
+  }
+  return texts
+}
+
+/** All the letters of all the pages, without spaces. */
+export interface PageStream {
+  text: string
+  // Where every page starts in the text.
+  pageStarts: number[]
+  pages: PageLetters[]
+}
+
+/** The letters of a page, and the run of every letter and its place in it. */
+interface PageLetters {
+  text: string
+  run: Int32Array
+  char: Int32Array
+}
+
+// Pages that didn't change keep their letters, so only a changed page is read.
+const pageLetters = new WeakMap<PreviewPage, PageLetters>()
+const getPageLetters = (page: PreviewPage) => {
+  let letters = pageLetters.get(page)
+  if (!letters) {
+    let text = ""
+    const run: number[] = []
+    const char: number[] = []
+    getRunTexts(page).forEach((runText, runIndex) => {
+      for (let i = 0; i < runText.length; i++) {
+        if (!isSpace(runText[i])) {
+          text += runText[i]
+          run.push(runIndex)
+          char.push(i)
+        }
+      }
+    })
+    letters = { text, run: Int32Array.from(run), char: Int32Array.from(char) }
+    pageLetters.set(page, letters)
+  }
+  return letters
+}
+
+export const buildStream = (pages: PreviewPage[]): PageStream => {
+  const letters = pages.map(getPageLetters)
+  const pageStarts: number[] = []
+  let length = 0
+  for (const page of letters) {
+    pageStarts.push(length)
+    length += page.text.length
+  }
+  return {
+    text: letters.map((page) => page.text).join(""),
+    pageStarts,
+    pages: letters,
+  }
+}
+
+/** The page of a letter of the stream, its run, and its place in the run. */
+export const locate = (stream: PageStream, place: number) => {
+  let low = 0
+  let high = stream.pageStarts.length - 1
+  while (low < high) {
+    const middle = (low + high + 1) >> 1
+    if (stream.pageStarts[middle] <= place) {
+      low = middle
+    } else {
+      high = middle - 1
+    }
+  }
+  const index = place - stream.pageStarts[low]
+  const page = stream.pages[low]
+  return { page: low, run: page.run[index], char: page.char[index] }
+}
+
+// ---- Matching a field to the pages
+
+/** The letters that are last in their paragraph. */
+export const getParagraphEnds = (text: string, offsets: number[]) => {
+  const ends = new Set<number>()
+  offsets.forEach((offset, letter) => {
+    const next = offsets[letter + 1]
+    if (next === undefined || text.slice(offset, next).includes("\n")) {
+      ends.add(letter)
+    }
+  })
+  return ends
+}
+
+/** The places of the letters of a text that aren't spaces. */
+export const letterOffsets = (text: string) => {
+  const offsets: number[] = []
+  for (let i = 0; i < text.length; i++) {
+    if (!isSpace(text[i])) {
+      offsets.push(i)
+    }
+  }
+  return offsets
+}
+
+const RESYNC_AHEAD = 400
+const RESYNC_LENGTH = 6
+const START_LENGTH = 5
+
+/**
+ * Finds every letter of a field on the pages. The template may add its own
+ * text between the field's paragraphs (like numbers), and pages break it with
+ * their headers, so the field is followed letter by letter.
+ *
+ * @param letters the field's letters, without spaces
+ * @param near where the field probably starts in the stream
+ * @param paragraphEnds the letters that end a paragraph
+ * @returns for every letter, its place in the stream, or -1
+ */
+export const alignField = (
+  letters: string,
+  stream: PageStream,
+  near: number,
+  paragraphEnds: Set<number> = new Set(),
+): Int32Array => {
+  const map = new Int32Array(letters.length).fill(-1)
+  const text = stream.text
+  if (letters.length === 0) {
+    return map
+  }
+
+  // The start that is closest to where the field was before. Short parts are
+  // looked for, since the template may put numbers between the paragraphs.
+  let start = -1
+  const length = Math.min(START_LENGTH, letters.length)
+  for (
+    let offset = 0;
+    offset + length <= letters.length && start === -1;
+    offset++
+  ) {
+    const part = letters.slice(offset, offset + length)
+    for (let i = text.indexOf(part); i !== -1; i = text.indexOf(part, i + 1)) {
+      if (
+        start === -1 ||
+        Math.abs(i - offset - near) < Math.abs(start - near)
+      ) {
+        start = i - offset
+      }
+    }
+  }
+  if (start === -1) {
+    return map
+  }
+
+  let i = 0
+  let j = Math.max(0, start)
+  while (i < letters.length && j < text.length) {
+    if (letters[i] === text[j]) {
+      map[i++] = j++
+      continue
+    }
+    // Text that the template added, like a number or a page's header. What
+    // comes next is looked for in the same paragraph, since the template may
+    // add text between the paragraphs as well.
+    let end = i + 1
+    while (
+      end < letters.length &&
+      end - i < RESYNC_LENGTH &&
+      !paragraphEnds.has(end - 1)
+    ) {
+      end++
+    }
+    const part = letters.slice(i, end)
+    const ahead = text.indexOf(part, j)
+    if (ahead !== -1 && ahead - j <= RESYNC_AHEAD) {
+      j = ahead
+      continue
+    }
+    // A letter that isn't on the page.
+    i++
+  }
+  return map
+}
+
+// ---- Letters on the screen
+
+export interface Box {
+  left: number
+  right: number
+  top: number
+  bottom: number
+  // Whether the text goes from right to left, as in Hebrew.
+  rtl: boolean
+}
+
+const HEBREW = /[\u0590-\u05ff]/
+
+/** The place of a letter on the screen, from the shapes of the page. */
+export const getCharBox = (run: Element, index: number): Box => {
+  const text = run.querySelector(".tsel")?.textContent ?? ""
+  const rtl = HEBREW.test(text)
+  const line = (
+    run.querySelector("foreignObject") ?? run
+  ).getBoundingClientRect()
+  const glyphs = run.querySelectorAll(":scope > use")
+  const matrix = (run as SVGGraphicsElement).getScreenCTM()
+
+  let left: number
+  let right: number
+  if (matrix && glyphs.length === text.length && text.length > 0) {
+    // The shapes are in the order they're drawn, from left to right.
+    const glyph = rtl ? text.length - 1 - index : index
+    const x = (i: number) =>
+      i < glyphs.length
+        ? (glyphs[i] as SVGUseElement).x.baseVal.value
+        : Number(run.querySelector("foreignObject")?.getAttribute("width")) * 16
+    const a = matrix.a * x(glyph) + matrix.e
+    const b = matrix.a * x(glyph + 1) + matrix.e
+    left = Math.min(a, b)
+    right = Math.max(a, b)
+  } else {
+    // The letters are spread evenly when their shapes aren't known.
+    const width = line.width / Math.max(text.length, 1)
+    const visual = rtl ? text.length - 1 - index : index
+    left = line.left + visual * width
+    right = left + width
+  }
+  return { left, right, top: line.top, bottom: line.bottom, rtl }
+}
+
+/** The edge that a letter starts at, in the direction of its text. */
+export const leadingEdge = (box: Box) => (box.rtl ? box.right : box.left)
+export const trailingEdge = (box: Box) => (box.rtl ? box.left : box.right)
+
+// ---- The text of a rich text editor
+
+/** The paragraphs of a document, in their order. */
+const getTextblocks = (doc: ProseMirrorNode) => {
+  const blocks: { node: ProseMirrorNode; pos: number }[] = []
+  doc.descendants((node, pos) => {
+    if (node.isTextblock) {
+      blocks.push({ node, pos })
+      return false
+    }
+    return true
+  })
+  return blocks
+}
+
+const inlineText = (node: ProseMirrorNode) => {
+  let text = ""
+  node.forEach((child) => {
+    text += child.isText
+      ? child.text
+      : child.type.name === "hardBreak"
+        ? "\n"
+        : ""
+  })
+  return text
+}
+
+export const getDocText = (doc: ProseMirrorNode) =>
+  getTextblocks(doc)
+    .map(({ node }) => inlineText(node))
+    .join("\n")
+
+export const offsetToPos = (doc: ProseMirrorNode, offset: number) => {
+  const blocks = getTextblocks(doc)
+  for (const { node, pos } of blocks) {
+    const length = inlineText(node).length
+    if (offset <= length) {
+      let position = pos + 1
+      let left = offset
+      let result = position
+      node.forEach((child) => {
+        const size = child.isText
+          ? child.text!.length
+          : child.type.name === "hardBreak"
+            ? 1
+            : 0
+        if (left >= 0 && left <= size) {
+          result = position + Math.min(left, child.nodeSize)
+          left = -1
+        } else if (left > 0) {
+          left -= size
+        }
+        position += child.nodeSize
+      })
+      return left === -1 ? result : position
+    }
+    offset -= length + 1
+  }
+  const last = blocks.at(-1)
+  return last ? last.pos + last.node.nodeSize - 1 : 1
+}
+
+export const posToOffset = (doc: ProseMirrorNode, target: number) => {
+  let offset = 0
+  for (const { node, pos } of getTextblocks(doc)) {
+    const end = pos + node.nodeSize - 1
+    if (target <= end) {
+      let position = pos + 1
+      let result = offset
+      node.forEach((child) => {
+        const size = child.isText
+          ? child.text!.length
+          : child.type.name === "hardBreak"
+            ? 1
+            : 0
+        if (target >= position + child.nodeSize) {
+          result += size
+        } else if (target > position) {
+          result += Math.min(target - position, size)
+        }
+        position += child.nodeSize
+      })
+      return result
+    }
+    offset += inlineText(node).length + 1
+  }
+  return Math.max(0, offset - 1)
+}
