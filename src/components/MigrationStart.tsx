@@ -5,6 +5,8 @@ import Icon from "./Icon"
 const MigrationStart = () => {
   if (
     window.location.host === canonical ||
+    // A copy of the site that is only for testing, in an address of its own.
+    import.meta.env.VITE_TEST_SITE ||
     window.location.hostname === "localhost"
   ) {
     return <></>

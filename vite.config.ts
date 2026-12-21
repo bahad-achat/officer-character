@@ -32,7 +32,7 @@ export default defineConfig({
       workbox: {
         // The old site is a separate page, with files of its own.
         navigateFallbackDenylist: [/^\/old(\/|$)/],
-        globPatterns: ["**/*.{js,css,html,png,webp,ttf,woff2,wasm}"],
+        globPatterns: ["**/*.{js,css,html,png,webp,ttf,otf,woff2,wasm}"],
         maximumFileSizeToCacheInBytes: 50000000,
         runtimeCaching: [
           {
