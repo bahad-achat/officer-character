@@ -197,6 +197,23 @@ const findEmptyLine = ({ state }: Editor) => {
   return index
 }
 
+/** The same for a text without a format: the number of the empty line. */
+const findEmptyTextLine = (
+  text: string,
+  [anchor, head]: TextSelectionRange,
+) => {
+  const isEmpty =
+    anchor === head &&
+    (head === 0 || text[head - 1] === "\n") &&
+    (head === text.length || text[head] === "\n")
+  return isEmpty ? text.slice(0, head).split("\n").length - 1 : undefined
+}
+
+// How far a new line is below the last one, in heights of a letter, until the
+// page is drawn with it.
+const PARAGRAPH_ADVANCE = 2.4
+const LINE_ADVANCE = 1.65
+
 const isKey = (event: KeyboardEvent, letter: string, hebrew: string) =>
   (event.ctrlKey || event.metaKey) &&
   !event.altKey &&
@@ -582,11 +599,6 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
         return undefined
       }
       const { text, offsets } = current
-      if (offsets.length === 0) {
-        const box =
-          emptyPlace === undefined ? undefined : getPlaceBox(emptyPlace)
-        return box && { x: leadingEdge(box), box }
-      }
       // The page has a place for the line of the caret, even with no letters.
       const inEmptyLine =
         (offset === 0 || text[offset - 1] === "\n") &&
@@ -602,6 +614,11 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
         // The number of a list may be in the same run.
         const box = { left, right: left, top, bottom, rtl: true }
         return { x: right, box }
+      }
+      if (offsets.length === 0) {
+        const box =
+          emptyPlace === undefined ? undefined : getPlaceBox(emptyPlace)
+        return box && { x: leadingEdge(box), box }
       }
       // A letter that is on a page that isn't drawn has no box, and then
       // the caret is off the screen anyway.
@@ -652,8 +669,7 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
             (place) => place > text.lastIndexOf("\n", offsets[letter]),
           ),
         )
-        // Close to where it will be, until the page is drawn with this line.
-        const shift = lines * height * 2.4
+        const shift = lines * height * (rich ? PARAGRAPH_ADVANCE : LINE_ADVANCE)
         return {
           x: lineStart ? leadingEdge(lineStart) : leadingEdge(box),
           box: { ...box, top: box.top + shift, bottom: box.bottom + shift },
@@ -1041,6 +1057,18 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
         }
       }
     }, [editor])
+
+    // An empty line of a text without a format gets a place on the page too.
+    useEffect(() => {
+      if (!rich) {
+        latestOnEmptyLine.current(findEmptyTextLine(getText(), getSelection()))
+      }
+    }, [version])
+    useEffect(() => {
+      if (!rich) {
+        return () => latestOnEmptyLine.current(undefined)
+      }
+    }, [])
 
     // ---- The size of a picture
 

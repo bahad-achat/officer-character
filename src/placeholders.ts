@@ -134,7 +134,10 @@ const markRichText = (value: string, number: string) => {
   return marked ? JSON.stringify(result) : undefined
 }
 
-/** A paragraph of a field that has no text yet, by its number in the field. */
+/**
+ * A paragraph of a field that has no text yet, by its number in the field. In
+ * a text without a format it's a line.
+ */
 export interface EmptyLine {
   key: string
   index: number
@@ -155,6 +158,13 @@ const fillLine = (value: string, index: number) => {
   const content = parseRichText(value)
   return content ? JSON.stringify(fill(content)) : value
 }
+
+/** The same for a text without a format, where the lines are counted. */
+const fillTextLine = (value: string, index: number) =>
+  value
+    .split("\n")
+    .map((line, i) => (i === index && line === "" ? CARET_LINE : line))
+    .join("\n")
 
 /** The run of letters on the pages that only shows where the caret is. */
 export const findCaretLine = (pages: PreviewPage[]) => {
@@ -198,8 +208,13 @@ export const markFields = (
     const isRich = field.parameter?.isTypst
     let value: string =
       field.kind === "title" ? (document.title ?? "") : (field.value ?? "")
-    if (field.key === emptyLine?.key && isRich && !isEmpty) {
-      value = fillLine(value, emptyLine.index)
+    // In an empty field the first line shows what to type there.
+    const hasCaretLine =
+      field.key === emptyLine?.key && (!isEmpty || emptyLine.index > 0)
+    if (hasCaretLine) {
+      value = isRich
+        ? fillLine(value, emptyLine.index)
+        : fillTextLine(value, emptyLine.index)
       setValue(field, value)
     }
     if (marked.length >= 1 << BITS || (isEmpty && !shown(field))) {
@@ -210,7 +225,11 @@ export const markFields = (
       const text = getText(field)
       setValue(
         field,
-        isRich ? fillRichText(value, number + text) : number + text,
+        isRich
+          ? fillRichText(value, number + text)
+          : number +
+              text +
+              (hasCaretLine ? value.slice(value.indexOf("\n")) : ""),
       )
       marked.push({
         key: field.key,
