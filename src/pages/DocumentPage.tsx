@@ -42,6 +42,7 @@ import { OCDocument, OCDocuments } from "../models"
 import { flushDeferred } from "../deferred"
 import { setIn } from "../pageFields"
 import { deleteSnapshot } from "../previewCache"
+import { useStartRowMemory } from "../startRow"
 import { isKeptInGoogle, useOpenDocument } from "../sync/state"
 import { addFirstItems } from "../pageItems"
 import { getTemplates, getTemplatesByGroup } from "../templateRegistry"
@@ -201,6 +202,12 @@ const DocumentEditor = ({ documentName }: { documentName: string }) => {
   lastDocument.current = existing ?? lastDocument.current
   const document = lastDocument.current!
   useOpenDocument(documentName)
+
+  // The main page starts with the kinds of the latest documents, and this one
+  // becomes the latest when it's changed.
+  const [openedDate] = useState(document.modificationDate)
+  const isChanged = document.modificationDate !== openedDate
+  useStartRowMemory(documents, `${document.type} ${isChanged}`)
 
   // Always holds the latest documents, so that updateDocument never changes
   // and several fields can be updated before the next render.

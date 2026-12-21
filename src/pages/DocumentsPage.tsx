@@ -12,7 +12,6 @@ import Container from "../components/Container"
 import Icon from "../components/Icon"
 import {
   documentUrl,
-  getRecentTypes,
   openNewDocument,
   TemplatePage,
 } from "../components/NewDocument"
@@ -21,6 +20,7 @@ import SyncStatus from "../components/SyncStatus"
 import { getLocalStorage, useLocalStorage } from "../hooks"
 import { OCDocument, OCDocuments } from "../models"
 import { formatFullDate, formatRelativeDate } from "../relativeDate"
+import { getStartTypes, loadPictures, useStartRowMemory } from "../startRow"
 import { getTemplates } from "../templateRegistry"
 import { showFailureMessage } from "../ui-utilities"
 import {
@@ -34,22 +34,24 @@ import {
 // With only a few documents, the search is just another thing to look at.
 const MIN_DOCUMENTS_FOR_SEARCH = 5
 
-// On the main page, for starting right away.
-const SHOWN_TYPES = 5
-const COMMON_TYPES = [
-  "work",
-  "debrief",
-  "meeting-summary",
-  "plan-approval",
-  "risk-management",
-]
-
 /** Starts a new document from the kinds that this person uses. */
 const StartRow = ({ documents }: { documents: OCDocuments }) => {
   const templates = useMemo(getTemplates, [])
-  const types = [
-    ...new Set([...getRecentTypes(documents, SHOWN_TYPES), ...COMMON_TYPES]),
-  ].slice(0, SHOWN_TYPES)
+  const types = getStartTypes(documents)
+  useStartRowMemory(documents, types.join())
+
+  // A kind that was pressed before the site was ready, and then the pictures
+  // of the other kinds, which are seen when their list is opened.
+  useEffect(() => {
+    const choice = window.startChoice
+    if (choice) {
+      delete window.startChoice
+      openNewDocument(templates[choice.type ?? ""] ? choice : {})
+    }
+    const timer = setTimeout(loadPictures, 1000)
+    return () => clearTimeout(timer)
+  }, [])
+
   return (
     <section className="start" aria-label="מסמך חדש">
       {types.map((type) => (

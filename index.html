@@ -16,10 +16,7 @@
       } catch (ignored) {}
     </script>
     <link rel="icon" type="image/png" href="/logo.png" />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1.0"
-    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="כלים נוחים לקורס קצינים" />
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
     <link
@@ -29,28 +26,176 @@
       href="/resources/fonts/IBMPlexSansHebrew-400-hebrew.woff2"
       crossorigin
     />
+    <script>
+      // The pictures that the main page starts with are asked for right away,
+      // long before the site is ready to show them. The row is the one that
+      // was shown the last time, and on a first visit the usual kinds.
+      var startRow = null
+      try {
+        if (location.pathname === "/") {
+          const saved = JSON.parse(localStorage.getItem("Start Row"))
+          if (Array.isArray(saved)) {
+            startRow = saved
+              .filter(
+                (item) =>
+                  item &&
+                  typeof item.type === "string" &&
+                  typeof item.name === "string",
+              )
+              .slice(0, 5)
+          }
+          const types = startRow
+            ? startRow.filter((item) => item.hasPicture).map(({ type }) => type)
+            : [
+                "work",
+                "debrief",
+                "meeting-summary",
+                "plan-approval",
+                "risk-management",
+              ]
+          for (const type of types) {
+            const link = document.createElement("link")
+            link.rel = "preload"
+            link.as = "image"
+            link.href = "/templates/" + encodeURIComponent(type) + ".webp"
+            document.head.appendChild(link)
+          }
+        }
+      } catch (ignored) {}
+    </script>
+    <style>
+      /* What is seen until the site is loaded has the colors of the theme,
+         which the site sets only later. They are the same as in theme.ts. */
+      html {
+        background: #fafafa;
+      }
+
+      .boot {
+        --surface: #fff;
+        --line: rgba(23, 23, 23, 0.1);
+        --canvas: #f0f2f5;
+        --accent-text: #5f3594;
+        --accent-soft: #f3eefa;
+        --mantine-color-dimmed: #5c5c5c;
+        color: #171717;
+        font-family:
+          IBM Plex Sans Hebrew,
+          system-ui,
+          -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          Roboto,
+          Oxygen,
+          Ubuntu,
+          Cantarell,
+          "Open Sans",
+          "Helvetica Neue",
+          sans-serif;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        html {
+          background: #141415;
+        }
+
+        .boot {
+          --surface: #19191b;
+          --line: rgba(237, 237, 237, 0.1);
+          --canvas: #0f0f10;
+          --accent-text: #c9b6e3;
+          --accent-soft: #2a2333;
+          --mantine-color-dimmed: #a9a9ae;
+          color: #ededed;
+        }
+      }
+    </style>
     <title>דמות הקצין</title>
   </head>
   <body>
-    <!-- What is seen until the site itself is drawn over it. -->
+    <!-- What is seen until the site itself is drawn over it: the same bar, and
+         on the main page the kinds of documents to start from. -->
     <div id="root">
-      <div
-        style="
-          box-sizing: border-box;
-          height: 56px;
-          display: flex;
-          align-items: center;
-          padding-inline: clamp(12px, 3vw, 24px);
-          border-bottom: 1px solid rgba(128, 128, 128, 0.25);
-        "
-      >
-        <img id="boot-logo" src="/logo.png" width="36" height="36" alt="" />
+      <header class="header boot">
+        <a href="/" class="header-brand">
+          <img src="/logo.png" alt="" width="36" height="36" />
+          <span>דמות הקצין</span>
+        </a>
+        <nav class="header-nav">
+          <a href="/">מסמכים</a>
+          <a href="/readings">מקראות</a>
+          <a href="/guide">מדריך כתיבה</a>
+          <a href="/settings">הגדרות</a>
+        </nav>
+      </header>
+      <div class="app-content boot">
+        <main class="page" data-wide>
+          <div class="page-header">
+            <h1>מסמכים</h1>
+            <!-- The button comes with the site, and is this high. -->
+            <span style="height: 42px"></span>
+          </div>
+          <section class="start"></section>
+        </main>
       </div>
       <script>
-        // A document has its own bar, without the logo.
-        if (location.pathname.startsWith("/documents/")) {
-          document.getElementById("boot-logo").remove()
-        }
+        ;(() => {
+          const root = document.getElementById("root")
+          const { pathname } = location
+          // A document has its own bar, without the logo and the links.
+          if (pathname.startsWith("/documents/")) {
+            root.querySelector(".header").textContent = ""
+          }
+          for (const link of root.querySelectorAll(".header-nav a")) {
+            const url = link.getAttribute("href")
+            const isCurrent =
+              url === "/"
+                ? pathname === "/" || pathname.startsWith("/documents")
+                : pathname.startsWith(url)
+            if (isCurrent) {
+              link.setAttribute("aria-current", "page")
+            }
+          }
+          if (pathname !== "/") {
+            root.querySelector(".app-content").remove()
+            return
+          }
+          const start = root.querySelector(".start")
+          if (!startRow || startRow.length === 0) {
+            start.remove()
+            return
+          }
+          const add = (parent, tag, className) => {
+            const element = document.createElement(tag)
+            element.className = className
+            parent.appendChild(element)
+            return element
+          }
+          // A kind that is pressed now is opened when the site is ready.
+          const addChoice = (choice) => {
+            const button = add(start, "button", "template template-choice")
+            button.type = "button"
+            button.onclick = () => {
+              window.startChoice = choice
+            }
+            return button
+          }
+          for (const { type, name, color, hasPicture } of startRow) {
+            const button = addChoice({ type })
+            const page = add(button, "span", "template-page")
+            if (hasPicture) {
+              const picture = add(page, "img", "")
+              picture.alt = ""
+              picture.draggable = false
+              picture.src = "/templates/" + encodeURIComponent(type) + ".webp"
+            }
+            add(page, "span", "template-color").style.background = String(color)
+            add(button, "span", "template-name").textContent = name
+          }
+          const all = addChoice({})
+          add(all, "span", "template-page template-more").innerHTML =
+            '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5l0 14" /><path d="M5 12l14 0" /></svg>'
+          add(all, "span", "template-name").textContent = "כל הסוגים"
+        })()
       </script>
     </div>
     <script type="module" src="/src/main.tsx"></script>

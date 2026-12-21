@@ -474,7 +474,7 @@ button.template {
 
 .template-more {
   background: var(--surface);
-  color: var(--mantine-primary-color-text);
+  color: var(--accent-text);
 }
 
 /* The same color as in the list of documents. */
@@ -508,7 +508,7 @@ button.template {
 }
 
 .template input:checked + .template-choice .template-name {
-  color: var(--mantine-primary-color-text);
+  color: var(--accent-text);
   font-weight: 500;
 }
 

@@ -16,6 +16,7 @@ import {
 } from "../templateRegistry"
 import { TEMPLATES } from "../templates"
 import { TEMPLATE_GROUPS } from "../typst"
+import { getPictureUrl, getRecentTypes } from "../startRow"
 import { showFailureMessage } from "../ui-utilities"
 import Icon from "./Icon"
 
@@ -33,17 +34,6 @@ const getFreeName = (name: string, documents: OCDocuments) => {
   return result
 }
 
-/** The kinds of the latest documents, from the last one. */
-export const getRecentTypes = (documents: OCDocuments, max: number) => {
-  const templates = getTemplates()
-  const time = (date: string) => new Date(date).getTime() || 0
-  const types = Object.values(documents)
-    .sort((a, b) => time(b.modificationDate) - time(a.modificationDate))
-    .map(({ type }) => type)
-    .filter((type) => templates[type] !== undefined)
-  return [...new Set(types)].slice(0, max)
-}
-
 /** How the first page of a kind of document looks. */
 export const TemplatePage = ({
   type,
@@ -58,10 +48,11 @@ export const TemplatePage = ({
   return (
     <span className="template-page">
       {TEMPLATES[type] ? (
+        // The pictures are small and already asked for: see loadPictures.
         <img
-          src={`/templates/${type}.webp`}
+          src={getPictureUrl(type)}
           alt=""
-          loading={eager ? "eager" : "lazy"}
+          decoding={eager ? "sync" : "async"}
           draggable={false}
         />
       ) : (
