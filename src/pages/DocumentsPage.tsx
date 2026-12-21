@@ -17,6 +17,7 @@ import {
   TemplatePage,
 } from "../components/NewDocument"
 import OldSiteLink from "../components/OldSiteLink"
+import SyncStatus from "../components/SyncStatus"
 import { getLocalStorage, useLocalStorage } from "../hooks"
 import { OCDocument, OCDocuments } from "../models"
 import { formatFullDate, formatRelativeDate } from "../relativeDate"
@@ -219,6 +220,7 @@ const DocumentsPage = () => {
       <StartRow documents={documents} />
       {names.length === 0 ? (
         <div className="empty">
+          <SyncStatus />
           <h2>עדיין אין כאן מסמכים</h2>
           <p>
             באתר תוכלו לכתוב מסמכים בצורה נוחה והוא יעזור לכם לייצר אותם עם
@@ -243,6 +245,7 @@ const DocumentsPage = () => {
               aria-label="חיפוש מסמך"
             />
           )}
+          <SyncStatus />
           <ul className="list">
             {shownNames.map((name) => (
               <DocumentRow

@@ -577,6 +577,29 @@ button.template:focus-visible {
   flex: 1;
 }
 
+.sync-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  color: var(--mantine-color-dimmed);
+  font-size: 13px;
+}
+
+.sync-status[data-failed] {
+  color: var(--mantine-color-error);
+}
+
+.empty .sync-status {
+  justify-content: center;
+}
+
+.sync-note {
+  margin-top: 8px;
+  color: var(--mantine-color-dimmed);
+  font-size: 14px;
+}
+
 .empty {
   padding-block: 48px;
   max-width: 56ch;

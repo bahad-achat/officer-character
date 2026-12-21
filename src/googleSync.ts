@@ -1,8 +1,9 @@
-import { doc, getDoc, setDoc } from "firebase/firestore"
+import { doc, getDoc, runTransaction, setDoc } from "firebase/firestore"
 import { firestore } from "./firebase"
 import { getLocalStorage, setLocalStorage } from "./hooks"
 import { OCDocument, OCDocuments } from "./models"
 import type { Settings } from "./pages/SettingsPage"
+import { applySync, isKeptInGoogle } from "./syncState"
 
 /**
  * Keeps a copy of the documents in the person's Google account. Work is never
@@ -38,12 +39,19 @@ export class SyncError extends Error {}
 
 interface GoogleData extends Partial<Settings> {
   documents?: OCDocuments
+  // When documents were deleted on purpose, so that other computers delete them
+  // too. A document that is only missing is never deleted anywhere.
+  deleted?: Record<string, string>
+  // Documents that the person chose not to keep in Google.
+  notSaved?: Record<string, boolean>
 }
 
-/** When every document was changed last, as of the last sync. */
+/** The last change of a document, here and in Google, as of the last sync. */
+type SyncedDates = [here: string, google: string]
+
 interface LastSync {
   user?: string
-  documents?: Record<string, string>
+  documents?: Record<string, SyncedDates | string>
 }
 
 const isSame = (a: OCDocument, b: OCDocument) => {
@@ -62,26 +70,54 @@ const isSame = (a: OCDocument, b: OCDocument) => {
   return content(a) === content(b)
 }
 
-const getLastSync = (user: string) => {
+const getDate = (document: OCDocument) => document.modificationDate ?? ""
+
+/** Whose documents were synced in this browser last. */
+export const getSyncedUser = () => getLocalStorage<LastSync>(SYNC_KEY).user
+
+const getSyncedDates = (user: string): Record<string, SyncedDates> => {
   const last = getLocalStorage<LastSync>(SYNC_KEY)
-  return (last.user === user && last.documents) || {}
+  return last.user === user
+    ? Object.fromEntries(
+        Object.entries(last.documents ?? {}).map(([name, dates]) => [
+          name,
+          typeof dates === "string" ? [dates, dates] : dates,
+        ]),
+      )
+    : {}
 }
 
-const rememberSync = (user: string, documents: OCDocuments) => {
+const getLastSync = (user: string) =>
+  Object.fromEntries(
+    Object.entries(getSyncedDates(user)).map(([name, [, date]]) => [
+      name,
+      date,
+    ]),
+  )
+
+const saveSyncedDates = (
+  user: string,
+  documents: Record<string, SyncedDates>,
+) => {
   try {
-    setLocalStorage(SYNC_KEY, {
-      user,
-      documents: Object.fromEntries(
-        Object.entries(documents).map(([name, { modificationDate }]) => [
-          name,
-          modificationDate ?? "",
-        ]),
-      ),
-    } satisfies LastSync)
+    setLocalStorage(SYNC_KEY, { user, documents } satisfies LastSync)
   } catch (ignored) {
     // The storage is full. The next sync will keep more copies, and that's all.
   }
 }
+
+const rememberSync = (user: string, documents: OCDocuments) =>
+  saveSyncedDates(
+    user,
+    Object.fromEntries(
+      Object.entries(documents).map(([name, document]) => [
+        name,
+        [getDate(document), getDate(document)],
+      ]),
+    ),
+  )
+
+export const forgetSync = () => localStorage.removeItem(SYNC_KEY)
 
 // Without a connection Firebase waits for one forever.
 const withTimeout = <T>(promise: Promise<T>) =>
@@ -251,8 +287,6 @@ export const saveToGoogle = async (
     }
   }
 
-  const getSize = (value: any) =>
-    new TextEncoder().encode(JSON.stringify(value)).length
   const size = getSize(data)
   if (size > MAX_BYTES) {
     const [largest] = Object.entries(documents).sort(
@@ -265,4 +299,266 @@ export const saveToGoogle = async (
   await withTimeout(setDoc(getReference(user), data))
   rememberSync(user, documents)
   return true
+}
+
+// ---- Syncing by itself
+
+export interface SyncPlan {
+  // What changes here: a document, or null when it's deleted.
+  here: Record<string, OCDocument | null>
+  google: OCDocuments
+  deleted: Record<string, string>
+  notSaved: Record<string, boolean>
+  dates: Record<string, SyncedDates>
+  copies: string[]
+}
+
+const MAX_DELETED = 200
+
+/**
+ * Decides what a sync changes on both sides, by what changed on each of them
+ * since the last one.
+ *
+ * @param open a document that is being edited, which isn't replaced meanwhile
+ */
+export const planSync = (
+  local: OCDocuments,
+  {
+    documents: google = {},
+    deleted = {},
+    notSaved = {},
+  }: Pick<GoogleData, "documents" | "deleted" | "notSaved">,
+  synced: Record<string, SyncedDates>,
+  open: string | undefined,
+  now: string,
+): SyncPlan => {
+  const plan: SyncPlan = {
+    here: {},
+    google: { ...google },
+    deleted: { ...deleted },
+    notSaved: { ...notSaved },
+    dates: {},
+    copies: [],
+  }
+  const upload = (name: string, document: OCDocument) => {
+    plan.google[name] = document
+    delete plan.deleted[name]
+    plan.dates[name] = [getDate(document), getDate(document)]
+  }
+  const download = (name: string, document: OCDocument) => {
+    plan.here[name] = document
+    plan.dates[name] = [getDate(document), getDate(document)]
+  }
+
+  for (const name of new Set([
+    ...Object.keys(local),
+    ...Object.keys(google),
+    ...Object.keys(synced),
+  ])) {
+    const ours: OCDocument | undefined = local[name]
+    const theirs: OCDocument | undefined = google[name]
+    const last = synced[name]
+    const keep = () => {
+      if (last) {
+        plan.dates[name] = last
+      }
+    }
+
+    if (ours?.keepInGoogle === false) {
+      delete plan.google[name]
+      plan.notSaved[name] = true
+      continue
+    }
+    if (ours?.keepInGoogle === true) {
+      delete plan.notSaved[name]
+    }
+    if (plan.notSaved[name] || (ours && !isKeptInGoogle(ours))) {
+      // What is in Google already stays there until the person says otherwise.
+      keep()
+      continue
+    }
+
+    const changedHere = !!ours && (!last || getDate(ours) !== last[0])
+    const changedThere = !!theirs && (!last || getDate(theirs) !== last[1])
+    if (ours && theirs) {
+      if (isSame(ours, theirs)) {
+        plan.dates[name] = [getDate(ours), getDate(theirs)]
+      } else if (changedHere && changedThere) {
+        let copy = `${name} (מ-Google)`
+        for (
+          let i = 2;
+          (local[copy] ?? plan.google[copy] ?? plan.here[copy]) !== undefined;
+          i++
+        ) {
+          copy = `${name} (מ-Google ${i})`
+        }
+        plan.here[copy] = theirs
+        upload(copy, theirs)
+        plan.copies.push(copy)
+        upload(name, ours)
+      } else if (changedHere) {
+        upload(name, ours)
+      } else if (changedThere && name !== open) {
+        download(name, theirs)
+      } else {
+        keep()
+      }
+    } else if (ours) {
+      if (deleted[name] !== undefined && last && !changedHere) {
+        if (name === open) {
+          keep()
+        } else {
+          plan.here[name] = null
+        }
+      } else {
+        upload(name, ours)
+      }
+    } else if (theirs) {
+      if (last && !changedThere) {
+        delete plan.google[name]
+        plan.deleted[name] = now
+      } else {
+        download(name, theirs)
+      }
+    }
+  }
+  plan.deleted = Object.fromEntries(
+    Object.entries(plan.deleted)
+      .sort(([, a], [, b]) => (a < b ? 1 : -1))
+      .slice(0, MAX_DELETED),
+  )
+  return plan
+}
+
+const getSize = (value: unknown) =>
+  new TextEncoder().encode(JSON.stringify(value)).length
+
+export interface SyncResult {
+  copies: string[]
+  downloaded: number
+  // Documents that Google has no room for. They're only here.
+  tooLarge: string[]
+}
+
+/** Brings what is new from Google, and saves there what is new here. */
+export const syncWithGoogle = async (
+  user: string,
+  open?: string,
+): Promise<SyncResult> => {
+  const settings = getLocalStorage<Settings>("Settings")
+  const sharedSettings = Object.fromEntries(
+    SETTINGS_TO_SYNC.filter(
+      (key) =>
+        settings[key] !== undefined &&
+        !(key === "logos" && !(settings.logos as string[]).every(isSharedLogo)),
+    ).map((key) => [key, settings[key]]),
+  )
+  const { local, plan, tooLarge, google } = await withTimeout(
+    // Two computers that save together don't write over each other.
+    runTransaction(firestore, async (transaction) => {
+      const google =
+        ((await transaction.get(getReference(user))).data() as
+          | GoogleData
+          | undefined) ?? {}
+      const local = getLocalStorage<OCDocuments>("Documents")
+      const plan = planSync(
+        local,
+        google,
+        getSyncedDates(user),
+        open,
+        new Date().toISOString(),
+      )
+
+      const tooLarge: string[] = []
+      const getData = () => ({
+        ...google,
+        ...sharedSettings,
+        documents: plan.google,
+        deleted: plan.deleted,
+        notSaved: plan.notSaved,
+      })
+      while (getSize(getData()) > MAX_BYTES) {
+        const largest = Object.keys(plan.google)
+          .filter((name) => plan.google[name] !== google.documents?.[name])
+          .sort((a, b) => getSize(plan.google[b]) - getSize(plan.google[a]))[0]
+        if (largest === undefined) {
+          break
+        }
+        tooLarge.push(largest)
+        const before = google.documents?.[largest]
+        if (before) {
+          plan.google[largest] = before
+        } else {
+          delete plan.google[largest]
+        }
+        delete plan.dates[largest]
+      }
+
+      const data = getData()
+      const withoutOrder = (value: unknown): string =>
+        JSON.stringify(value, (_, part) =>
+          part && typeof part === "object" && !Array.isArray(part)
+            ? Object.fromEntries(
+                Object.entries(part).sort(([a], [b]) => (a < b ? -1 : 1)),
+              )
+            : part,
+        )
+      if (
+        withoutOrder(data) !==
+        withoutOrder({
+          ...google,
+          documents: google.documents ?? {},
+          deleted: google.deleted ?? {},
+          notSaved: google.notSaved ?? {},
+        })
+      ) {
+        transaction.set(getReference(user), data)
+      }
+      return { local, plan, tooLarge, google }
+    }),
+  )
+
+  // The person may have gone on writing meanwhile, and that is newer.
+  const current = getLocalStorage<OCDocuments>("Documents")
+  const before = getSyncedDates(user)
+  const updated = { ...current }
+  let downloaded = 0
+  for (const [name, document] of Object.entries(plan.here)) {
+    if (current[name]?.modificationDate !== local[name]?.modificationDate) {
+      if (before[name]) {
+        plan.dates[name] = before[name]
+      } else {
+        delete plan.dates[name]
+      }
+      continue
+    }
+    if (document) {
+      updated[name] = document
+      downloaded++
+    } else {
+      delete updated[name]
+    }
+  }
+  if (Object.keys(plan.here).length > 0) {
+    try {
+      applySync(() => setLocalStorage("Documents", updated))
+    } catch (e) {
+      throw new SyncError("אין מספיק מקום בדפדפן למסמכים מ-Google.")
+    }
+  }
+  saveSyncedDates(user, plan.dates)
+
+  // On a new computer the details come as well, and never replace others.
+  const missing = SETTINGS_TO_SYNC.filter(
+    (key) => settings[key] === undefined && google[key] !== undefined,
+  )
+  if (missing.length > 0) {
+    applySync(() =>
+      setLocalStorage("Settings", {
+        ...getLocalStorage<Settings>("Settings"),
+        ...Object.fromEntries(missing.map((key) => [key, google[key]])),
+      }),
+    )
+  }
+  return { copies: plan.copies, downloaded, tooLarge }
 }

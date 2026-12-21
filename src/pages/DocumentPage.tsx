@@ -22,6 +22,7 @@ import {
   useEffect,
 } from "react"
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom"
+import { useSyncStatus } from "../autoSync"
 import Icon from "../components/Icon"
 import ParameterEditor from "../components/ParameterEditor"
 import Preview from "../components/Preview"
@@ -36,6 +37,7 @@ import {
 import { OCDocument, OCDocuments } from "../models"
 import { flushDeferred } from "../deferred"
 import { setIn } from "../pageFields"
+import { isKeptInGoogle } from "../syncState"
 import { addFirstItems } from "../pageItems"
 import { getTemplates, getTemplatesByGroup } from "../templateRegistry"
 import {
@@ -162,6 +164,7 @@ const DocumentEditor = ({ documentName }: { documentName: string }) => {
     defaultValue: true,
   })
   const saveFailed = useSaveFailed()
+  const sync = useSyncStatus()
   const isSmall = useMediaQuery("(max-width: 62em)", false, {
     getInitialValueInEffect: false,
   })
@@ -346,6 +349,7 @@ const DocumentEditor = ({ documentName }: { documentName: string }) => {
     })
 
   const template = templates[document.type]
+  const keptInGoogle = isKeptInGoogle(document)
 
   return (
     <div className="editor" data-view={view}>
@@ -422,6 +426,15 @@ const DocumentEditor = ({ documentName }: { documentName: string }) => {
             >
               הורדת גיבוי
             </Menu.Item>
+            {sync.user && sync.state !== "off" && (
+              <Menu.Item
+                leftSection={<Icon icon="google" />}
+                rightSection={keptInGoogle && <Icon icon="check" size={16} />}
+                onClick={() => update({ keepInGoogle: !keptInGoogle })}
+              >
+                {keptInGoogle ? "נשמר ב-Google" : "לא נשמר ב-Google"}
+              </Menu.Item>
+            )}
             <Menu.Divider />
             <Menu.Item
               leftSection={<Icon icon="trash" />}

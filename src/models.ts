@@ -14,6 +14,8 @@ export interface OCDocument {
   parameters?: Record<string, any>
   settings?: Settings
   overrideSettings?: boolean
+  // Whether it's synced with Google, when the person chose it.
+  keepInGoogle?: boolean
 }
 
 export interface OCDocuments {
