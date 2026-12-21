@@ -57,6 +57,8 @@
             const link = document.createElement("link")
             link.rel = "preload"
             link.as = "image"
+            // They are small, and they are what the person looks at.
+            link.fetchPriority = "high"
             link.href = "/templates/" + encodeURIComponent(type) + ".webp"
             document.head.appendChild(link)
           }
@@ -186,6 +188,7 @@
               const picture = add(page, "img", "")
               picture.alt = ""
               picture.draggable = false
+              picture.fetchPriority = "high"
               picture.src = "/templates/" + encodeURIComponent(type) + ".webp"
             }
             add(page, "span", "template-color").style.background = String(color)

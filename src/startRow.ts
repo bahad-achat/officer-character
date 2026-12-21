@@ -106,6 +106,8 @@ export const loadPictures = () => {
   }
   for (const type of Object.keys(TEMPLATES)) {
     const image = new Image()
+    // Ahead of the large files that the site keeps for working offline.
+    image.fetchPriority = "high"
     image.src = getPictureUrl(type)
     loaded.push(image)
   }

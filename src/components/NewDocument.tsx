@@ -53,6 +53,8 @@ export const TemplatePage = ({
           src={getPictureUrl(type)}
           alt=""
           decoding={eager ? "sync" : "async"}
+          // React 18 only knows the name in small letters.
+          {...{ fetchpriority: "high" }}
           draggable={false}
         />
       ) : (
