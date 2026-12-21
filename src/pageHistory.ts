@@ -16,12 +16,23 @@ export interface PageChange {
   // Letters of a word that the keyboard is still putting together.
   composing: boolean
   time: number
+  // The field to go to, when it isn't the one that changed, like when a whole
+  // item was added or deleted.
+  focusBefore?: string
+  focusAfter?: string
+}
+
+/** What the buttons and the keyboard use. */
+export interface HistoryControls {
+  undo: () => void
+  redo: () => void
 }
 
 export interface HistoryStep {
   key: string
   value: string
   selection: TextSelectionRange
+  focus?: string
 }
 
 // Letters that are typed one after the other are undone together.
@@ -87,25 +98,40 @@ export class PageHistory {
    * A field that was changed elsewhere since, like in the form, is skipped, so
    * that undoing never throws away something newer.
    */
-  undo(getValue: (key: string) => string): HistoryStep | undefined {
+  undo(
+    isCurrent: (key: string, value: string) => boolean,
+  ): HistoryStep | undefined {
     while (this.index > 0) {
-      const { key, before, after, selectionBefore } =
+      const { key, before, after, selectionBefore, focusBefore } =
         this.entries[this.index - 1]
       this.index--
-      if (getValue(key) === after) {
-        return { key, value: before, selection: selectionBefore }
+      if (isCurrent(key, after)) {
+        return {
+          key,
+          value: before,
+          selection: selectionBefore,
+          focus: focusBefore,
+        }
       }
       this.entries.splice(this.index, 1)
     }
     return undefined
   }
 
-  redo(getValue: (key: string) => string): HistoryStep | undefined {
+  redo(
+    isCurrent: (key: string, value: string) => boolean,
+  ): HistoryStep | undefined {
     while (this.index < this.entries.length) {
-      const { key, before, after, selectionAfter } = this.entries[this.index]
-      if (getValue(key) === before) {
+      const { key, before, after, selectionAfter, focusAfter } =
+        this.entries[this.index]
+      if (isCurrent(key, before)) {
         this.index++
-        return { key, value: after, selection: selectionAfter }
+        return {
+          key,
+          value: after,
+          selection: selectionAfter,
+          focus: focusAfter,
+        }
       }
       this.entries.splice(this.index, 1)
     }

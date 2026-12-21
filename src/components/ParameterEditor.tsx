@@ -1,6 +1,7 @@
 import {
   ActionIcon,
   Alert,
+  Autocomplete,
   Button,
   Fieldset,
   Textarea,
@@ -163,6 +164,23 @@ const ParameterEditor = memo(
             placeholder={p.placeholder}
             errorChecker={p.errorChecker}
             typstChecker={p.typstChecker}
+          />
+          <Tutorial {...props} />
+        </div>
+      )
+    }
+
+    if (p.options) {
+      // Older documents may have an answer that isn't one of these.
+      return (
+        <div>
+          <Autocomplete
+            label={p.label}
+            data={p.options}
+            filter={({ options }) => options}
+            value={value ?? ""}
+            onChange={onChange}
+            placeholder={p.placeholder ?? "בחירה"}
           />
           <Tutorial {...props} />
         </div>

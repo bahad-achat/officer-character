@@ -3,6 +3,7 @@ import { Editor } from "@tiptap/react"
 import {
   CSSProperties,
   memo,
+  MouseEvent as ReactMouseEvent,
   PointerEvent as ReactPointerEvent,
   ReactNode,
   RefObject,
@@ -25,6 +26,13 @@ import {
 } from "../pageFields"
 import { PageHistory } from "../pageHistory"
 import {
+  addFirstItems,
+  findItem,
+  getIn,
+  isSameContent,
+  PageItem,
+} from "../pageItems"
+import {
   alignField,
   buildStream,
   getCharBox,
@@ -35,12 +43,13 @@ import {
 } from "../pageText"
 import {
   EmptyLine,
-  fillPlaceholders,
   findCaretLine,
-  findPlaceholders,
+  FieldPlace,
+  findFields,
   isFieldEmpty,
   isTyped,
-  Placeholder,
+  MarkedField,
+  markFields,
 } from "../placeholders"
 import { renderPreview, TemplateParameter, typstReady } from "../typst"
 import type { Preview as PreviewContent, PreviewPage } from "../typstClient"
@@ -58,6 +67,15 @@ const PREVIEW_DELAY_MS = 350
 const FAST_RENDER_MS = 120
 // How far from the screen a page is drawn, so that scrolling never shows blanks.
 const DRAW_AHEAD = "1000px"
+
+/** A field in one of the places that the template shows it in. */
+interface FieldPart {
+  key: string
+  near: number
+  empty: boolean
+  // The place of every letter in the stream, or -1.
+  letters: Int32Array
+}
 
 /** A part of a field that is in one line, with the places of its letters. */
 interface FieldRun {
@@ -303,6 +321,40 @@ const getRunStarts = (page: PreviewPage) => {
   return starts
 }
 
+/** Which fields there are, without their texts. */
+const getShape = (fields: PageField[]) => fields.map(({ key }) => key).join()
+
+// Changes that aren't in one text field, as they are called in the history.
+const PROPERTY_KEY = "property/"
+const ITEMS_KEY = "items/"
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform)
+
+/**
+ * The answer under the pointer, in forms that have answers to choose from. It
+ * is found by its place, since Safari doesn't tell what is under the pointer.
+ */
+const getChoice = (e: ReactMouseEvent) => {
+  const url = (link: Element | null) =>
+    link?.getAttribute("xlink:href") ?? link?.getAttribute("href") ?? ""
+  const isUnder = (link: Element) => {
+    const rect = link.getBoundingClientRect()
+    return (
+      e.clientX >= rect.left &&
+      e.clientX <= rect.right &&
+      e.clientY >= rect.top &&
+      e.clientY <= rect.bottom
+    )
+  }
+  const links = [...e.currentTarget.querySelectorAll(".preview-page a")]
+  const link =
+    links.find((link) => url(link).startsWith("choice:") && isUnder(link)) ??
+    // Chosen with the keyboard.
+    (e.detail === 0 ? (e.target as Element).closest("a") : null)
+  return url(link).startsWith("choice:")
+    ? url(link).slice("choice:".length)
+    : undefined
+}
+
 /** The letter of a page under the pointer, or the closest one in its line. */
 const hitTest = (sheet: Element, x: number, y: number) => {
   const runs = [...sheet.querySelectorAll(".preview-page .typst-text")]
@@ -489,16 +541,25 @@ const Preview = ({
   const typedEmptyKey = emptyFields.find(({ key }) => key === typing?.key)?.key
   const [emptyLine, setEmptyLine] = useState<EmptyLine>()
   // The pages may be a moment behind the text, so every document that is drawn
-  // keeps the list of its own placeholders.
-  const placeholdersOf = useRef(new WeakMap<OCDocument, Placeholder[]>())
+  // keeps the fields that it was drawn with.
+  const drawnWith = useRef(
+    new WeakMap<
+      OCDocument,
+      { fields: PageField[]; marked: MarkedField[]; shape: string }
+    >(),
+  )
   const drawn = useMemo(() => {
-    const { document: drawn, placeholders } = fillPlaceholders(
+    const { document: drawn, marked } = markFields(
       document,
       fields,
       ({ key }) => showAll || key === typedEmptyKey,
       emptyLine,
     )
-    placeholdersOf.current.set(drawn, placeholders)
+    drawnWith.current.set(drawn, {
+      fields,
+      marked,
+      shape: getShape(fields),
+    })
     return drawn
   }, [
     document,
@@ -515,16 +576,24 @@ const Preview = ({
   )
   const stream = useMemo(() => buildStream(preview?.pages ?? []), [preview])
   const fresh = preview?.source === drawn
-  const places = useMemo(
+  const starts = useMemo(
     () =>
       preview
-        ? findPlaceholders(
+        ? findFields(
             preview.pages,
             stream,
-            placeholdersOf.current.get(preview.source) ?? [],
+            drawnWith.current.get(preview.source)?.marked ?? [],
           )
         : [],
     [preview],
+  )
+  // Those that are empty, with their gray texts.
+  const places = useMemo(
+    () =>
+      starts.filter(
+        (place): place is Required<FieldPlace> => place.end !== undefined,
+      ),
+    [starts],
   )
   const caretLine = useMemo(
     () => (emptyLine && preview ? findCaretLine(preview.pages) : undefined),
@@ -559,12 +628,20 @@ const Preview = ({
   }, [])
 
   // The pointer handler doesn't change, so pages don't draw again.
+  // When an item was added or deleted, the ones after it have other names than
+  // the pages have, until they're drawn.
+  const seen = preview && drawnWith.current.get(preview.source)
+  const pageFields =
+    seen && (fresh || seen.shape === getShape(fields)) ? seen.fields : []
   const state = {
     fields,
+    pageFields,
     stream,
     typing,
     places,
+    starts,
     pages: preview?.pages ?? [],
+    parameters,
     editing,
   }
   const latest = useRef(state)
@@ -572,18 +649,65 @@ const Preview = ({
 
   // ---- Finding fields on the pages
 
+  // Which field every letter of the pages belongs to. Only needed for pointing
+  // and moving, so it's made the first time after the pages change.
+  const letterMap = useRef<{
+    starts: FieldPlace[]
+    fields: PageField[]
+    // The place in `parts` of every letter of the stream, or -1.
+    owner: Int32Array
+    parts: FieldPart[]
+  }>()
+  const getLetterMap = () => {
+    const { pageFields, starts, stream } = latest.current
+    const last = letterMap.current
+    if (last && last.starts === starts && last.fields === pageFields) {
+      return last
+    }
+    const owner = new Int32Array(stream.text.length).fill(-1)
+    const parts: FieldPart[] = []
+    const byKey = new Map(pageFields.map((field) => [field.key, field]))
+    for (const { key, start, end } of starts) {
+      const field = byKey.get(key)
+      if (!field) {
+        continue
+      }
+      let count = 0
+      const letters =
+        end !== undefined
+          ? Int32Array.from({ length: end - start }, (_, i) => start + i)
+          : alignField(
+              field.blocks.join(""),
+              stream,
+              start,
+              new Set(field.blocks.map(({ length }) => (count += length) - 1)),
+            )
+      letters.forEach((place) => {
+        if (place !== -1) {
+          owner[place] = parts.length
+        }
+      })
+      parts.push({ key, near: start, empty: end !== undefined, letters })
+    }
+    letterMap.current = { starts, fields: pageFields, owner, parts }
+    return letterMap.current
+  }
+
   /** The field of a letter of a page, and where the field starts. */
   const fieldAt = (page: number, pageLetter: number) => {
-    const { fields, stream, places } = latest.current
-    const place = stream.pageStarts[page] + pageLetter
-    const empty = places.find(({ start, end }) => place >= start && place < end)
-    if (empty) {
-      const field = fields.find(({ key }) => key === empty.key)
-      return field && { field, near: empty.start, end: empty.end, empty: true }
-    }
+    const { fields, pageFields, stream } = latest.current
     const pageStart = stream.pageStarts[page]
+    const place = pageStart + pageLetter
+    const { owner, parts } = getLetterMap()
+    const part = parts[owner[place]]
+    if (part) {
+      const field = fields.find(({ key }) => key === part.key)
+      return field && { field, near: part.near, empty: part.empty }
+    }
+    // Fields that are chosen have no number, so their text tells.
+    const marked = new Set(parts.map(({ key }) => key))
     const match = findField(
-      fields,
+      pageFields.filter(({ key }) => !marked.has(key)),
       stream.text.slice(
         pageStart,
         stream.pageStarts[page + 1] ?? stream.text.length,
@@ -591,40 +715,24 @@ const Preview = ({
       () => stream.text.slice(0, pageStart),
       pageLetter,
     )
-    return (
-      match && {
-        field: match.field,
-        near: place - match.offset,
-        end: pageStart + match.end,
-        empty: false,
-      }
-    )
+    const field = fields.find(({ key }) => key === match?.field.key)
+    return match && field && { field, near: place - match.offset, empty: false }
   }
 
-  /** Where a field starts on the pages, if it's there. */
-  const findPlace = (field: PageField) => {
-    const { stream, places } = latest.current
-    const empty = places.find(({ key }) => key === field.key)
-    if (empty || field.blocks.length === 0) {
-      return empty?.start
+  /**
+   * Where a field starts on the pages, if it's there.
+   *
+   * @param near the closest one is meant, when the template repeats the field
+   */
+  const findPlace = ({ key }: PageField, near = 0) => {
+    const { pageFields, starts } = latest.current
+    if (pageFields.length === 0) {
+      return undefined
     }
-    // The start of a long paragraph is enough, since a page may break it.
-    for (const length of [30, 5]) {
-      const part = field.blocks[0].slice(0, length)
-      let tries = 0
-      for (
-        let i = stream.text.indexOf(part);
-        i !== -1 && tries < 100;
-        i = stream.text.indexOf(part, i + 1), tries++
-      ) {
-        const { page } = locatePlace(stream, i)
-        const match = fieldAt(page, i - stream.pageStarts[page])
-        if (match?.field.key === field.key && match.near === i) {
-          return i
-        }
-      }
-    }
-    return undefined
+    return starts
+      .filter((place) => place.key === key)
+      .sort((a, b) => Math.abs(a.start - near) - Math.abs(b.start - near))[0]
+      ?.start
   }
 
   /**
@@ -632,29 +740,13 @@ const Preview = ({
    * the page is the template's own text.
    */
   const getFieldRuns = (accept: (field: PageField) => boolean) => {
-    const { fields, stream, places } = latest.current
+    const { fields, stream } = latest.current
     const found: FieldRun[] = []
-    for (const field of fields) {
-      if (!isTyped(field) || !accept(field)) {
+    for (const { key, near, empty, letters } of getLetterMap().parts) {
+      const field = fields.find((field) => field.key === key)
+      if (!field || !accept(field)) {
         continue
       }
-      const near = findPlace(field)
-      if (near === undefined) {
-        continue
-      }
-      const empty = places.find(({ key }) => key === field.key)
-      const letters = empty
-        ? Array.from({ length: empty.end - near }, (_, i) => near + i)
-        : alignField(
-            field.blocks.join(""),
-            stream,
-            near,
-            new Set(
-              field.blocks.map(
-                (_, i) => field.blocks.slice(0, i + 1).join("").length - 1,
-              ),
-            ),
-          )
       let last: FieldRun | undefined
       for (const place of letters) {
         if (place === -1) {
@@ -662,7 +754,7 @@ const Preview = ({
         }
         const { page, run } = locatePlace(stream, place)
         if (last?.page !== page || last.run !== run) {
-          last = { field, near, empty: !!empty, page, run, letters: [] }
+          last = { field, near, empty, page, run, letters: [] }
           found.push(last)
         }
         last.letters.push(place)
@@ -722,7 +814,7 @@ const Preview = ({
   /** Edits a field that wasn't pointed at, so it may be far on another page. */
   const moveTo = (key: string, start: EditingStart) => {
     const { stream } = latest.current
-    if (start.near < stream.text.length) {
+    if (start.near !== undefined && start.near < stream.text.length) {
       const sheet = getSheets()[locatePlace(stream, start.near).page]
       // Pages that are far away are only drawn once they are close.
       if (sheet && !sheet.querySelector(".typst-text")) {
@@ -743,26 +835,26 @@ const Preview = ({
       return false
     }
     if (!from) {
-      const order = fields
+      let order = fields
         .filter(
           (field) => isTyped(field) && (withEmpty || !isFieldEmpty(field)),
         )
         .map((field) => ({ field, place: findPlace(field) }))
-        .filter(
-          ({ field, place }) => place !== undefined || field.key === typing.key,
-        )
       const current = order.find(({ field }) => field.key === typing.key)
-      if (current && current.place === undefined) {
-        current.place = typing.start.near
+      // A field that was just added isn't on the pages yet, so its neighbors
+      // are the ones that it has in the form.
+      if (current?.place !== undefined) {
+        order = order
+          .filter(({ place }) => place !== undefined)
+          .sort((a, b) => a.place! - b.place!)
       }
-      order.sort((a, b) => a.place! - b.place!)
       const next =
         order[order.indexOf(current!) + (direction === "next" ? 1 : -1)]
       if (!current || !next) {
         return false
       }
       moveTo(next.field.key, {
-        near: next.place!,
+        near: next.place,
         at: direction === "next" && !withEmpty ? "start" : "end",
       })
       return true
@@ -860,16 +952,161 @@ const Preview = ({
       updateParameterAt(field.path, value)
     }
   }
+  const getProperty = (name: string) =>
+    JSON.stringify(
+      latest.current.editing.document[name as keyof OCDocument] ?? null,
+    )
+
+  /** A date, recipients and so on, which are chosen and not typed. */
+  const updateProperties = (changes: Partial<OCDocument>) => {
+    for (const [name, value] of Object.entries(changes)) {
+      pageHistory.record({
+        key: PROPERTY_KEY + name,
+        before: getProperty(name),
+        after: JSON.stringify(value ?? null),
+        selectionBefore: [0, 0],
+        selectionAfter: [0, 0],
+        growth: 0,
+        composing: false,
+        time: performance.now(),
+      })
+    }
+    latest.current.editing.update(changes)
+  }
+
+  const isCurrent = (key: string, value: string) =>
+    key.startsWith(ITEMS_KEY)
+      ? isSameContent(
+          getIn(
+            latest.current.editing.document.parameters,
+            JSON.parse(key.slice(ITEMS_KEY.length)),
+          ),
+          JSON.parse(value),
+        )
+      : key.startsWith(PROPERTY_KEY)
+        ? getProperty(key.slice(PROPERTY_KEY.length)) === value
+        : getValue(key) === value
+
+  /** Typing goes on right away, even before the pages show the change. */
+  const continueIn = (key: string | undefined) => {
+    setEdited(undefined)
+    setTyping(key === undefined ? undefined : { key, start: { at: "end" } })
+  }
+
+  const setItems = (
+    path: (string | number)[],
+    items: any[],
+    focusAfter?: string,
+  ) => {
+    const { editing, typing } = latest.current
+    pageHistory.record({
+      key: ITEMS_KEY + JSON.stringify(path),
+      before: JSON.stringify(getIn(editing.document.parameters, path) ?? []),
+      after: JSON.stringify(items),
+      selectionBefore: [0, 0],
+      selectionAfter: [0, 0],
+      growth: 0,
+      composing: false,
+      time: performance.now(),
+      focusBefore: typing?.key,
+      focusAfter,
+    })
+    editing.updateParameterAt(path, items)
+    continueIn(focusAfter)
+  }
+
+  /** The first field of an item that can be typed in. */
+  const getItemKey = ({ path, parameter }: PageItem, index: number) => {
+    const child = parameter.children?.find(
+      ({ variadic, isImage, isData, options }) =>
+        !variadic && !isImage && !isData && !options,
+    )
+    return child && ["parameter", ...path, index, child.name].join("/")
+  }
+
+  const addItem = (item: PageItem) => {
+    const items =
+      getIn(latest.current.editing.document.parameters, item.path) ?? []
+    const index = Math.min(item.index + 1, items.length)
+    setItems(
+      item.path,
+      [
+        ...items.slice(0, index),
+        addFirstItems(item.parameter.children ?? [], {}),
+        ...items.slice(index),
+      ],
+      getItemKey(item, index),
+    )
+  }
+
+  const removeItem = (item: PageItem) => {
+    const items = getIn(
+      latest.current.editing.document.parameters,
+      item.path,
+    ) as any[]
+    setItems(
+      item.path,
+      items.filter((_, i) => i !== item.index),
+      getItemKey(item, Math.min(item.index, items.length - 2)),
+    )
+  }
+
+  /** Chooses an answer by clicking on it, or clears it when it's chosen. */
+  const choose = (link: string) => {
+    const [name] = link.split("/", 1)
+    const option = link.slice(name.length + 1)
+    const field = latest.current.fields.find(
+      ({ key }) => key === "parameter/" + name,
+    )
+    if (!field) {
+      return
+    }
+    const before: string = field.value ?? ""
+    const after = before === option ? "" : option
+    stopEditing()
+    pageHistory.record({
+      key: field.key,
+      before,
+      after,
+      selectionBefore: [0, 0],
+      selectionAfter: [0, 0],
+      growth: 0,
+      composing: false,
+      time: performance.now(),
+    })
+    setFieldValue(field, after)
+  }
+
   const [history] = useState(() => {
     const go = (direction: "undo" | "redo") => {
-      const step = pageHistory[direction](getValue)
+      const step = pageHistory[direction](isCurrent)
       const { fields, typing } = latest.current
+      if (step?.key.startsWith(ITEMS_KEY)) {
+        continueIn(step.focus)
+        latest.current.editing.updateParameterAt(
+          JSON.parse(step.key.slice(ITEMS_KEY.length)),
+          JSON.parse(step.value),
+        )
+        return
+      }
+      if (step?.key.startsWith(PROPERTY_KEY)) {
+        stopEditing()
+        latest.current.editing.update({
+          [step.key.slice(PROPERTY_KEY.length)]:
+            JSON.parse(step.value) ?? undefined,
+        })
+        return
+      }
       const field = fields.find(({ key }) => key === step?.key)
       if (!step || !field) {
         return
       }
       const near = findPlace(field) ?? 0
       setFieldValue(field, step.value)
+      if (field.parameter?.options) {
+        setTyping(undefined)
+        return
+      }
       if (typing?.key === step.key && textEditor.current) {
         textEditor.current.restore(step.value, step.selection)
       } else {
@@ -879,8 +1116,6 @@ const Preview = ({
     return {
       undo: () => go("undo"),
       redo: () => go("redo"),
-      canUndo: () => pageHistory.canUndo,
-      canRedo: () => pageHistory.canRedo,
     }
   })
 
@@ -907,9 +1142,13 @@ const Preview = ({
   const focusTrap = useRef<HTMLTextAreaElement>(null)
 
   const onPointerDown = useCallback((page: number, e: ReactPointerEvent) => {
+    if (getChoice(e)) {
+      // Chosen by the click that follows.
+      return
+    }
     const sheet = (e.currentTarget as Element).closest(".preview-sheet")!
     if (e.pointerType !== "touch") {
-      const isMenu = e.button === 2 || (e.button === 0 && e.ctrlKey)
+      const isMenu = e.button === 2 || (e.button === 0 && e.ctrlKey && IS_MAC)
       if (e.button === 0 || isMenu) {
         handlePointer(page, e.nativeEvent, sheet, false, isMenu)
       }
@@ -933,6 +1172,20 @@ const Preview = ({
       () => window.removeEventListener("click", onClick, { capture: true }),
       { once: true, capture: true },
     )
+  }, [])
+
+  const onClick = useCallback((e: ReactMouseEvent) => {
+    const choice = getChoice(e)
+    if (choice) {
+      e.preventDefault()
+      choose(choice)
+    } else if (
+      (e.target as Element).closest("a") &&
+      !(e.ctrlKey || e.metaKey)
+    ) {
+      // A click on a link edits its text, and opens it only with Ctrl.
+      e.preventDefault()
+    }
   }, [])
 
   const handlePointer = useCallback(
@@ -1290,11 +1543,49 @@ const Preview = ({
   }, [typing !== undefined])
 
   const typedField = fields.find((field) => field.key === typing?.key)
+  const item =
+    typedField && findItem(parameters, document.parameters, typedField.path)
+  const itemTools = item && (
+    <>
+      <Tooltip label={`הוספת ${item.parameter.label}`} position="right">
+        <ActionIcon
+          variant="default"
+          size={28}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => addItem(item)}
+          aria-label={`הוספת ${item.parameter.label}`}
+        >
+          <Icon icon="plus" size={16} />
+        </ActionIcon>
+      </Tooltip>
+      {item.count > 1 && (
+        <Tooltip label={`מחיקת ${item.parameter.label}`} position="right">
+          <ActionIcon
+            variant="default"
+            size={28}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => removeItem(item)}
+            aria-label={`מחיקת ${item.parameter.label} ${item.index + 1}`}
+          >
+            <Icon icon="trash" size={16} />
+          </ActionIcon>
+        </Tooltip>
+      )}
+    </>
+  )
+  // Lists that were emptied in the form have nothing on the page to click on.
+  const emptyLists = parameters.filter(
+    ({ name, variadic }) =>
+      variadic &&
+      Array.isArray(document.parameters?.[name]) &&
+      document.parameters[name].length === 0,
+  )
   const editedField = fields.find((field) => field.key === edited?.key)
   const editor = edited && editedField && (
     <PageEditor
       key={edited.key}
       {...editing}
+      update={updateProperties}
       setActiveEditor={setActiveEditor}
       field={editedField}
       offset={edited.region?.offset}
@@ -1333,7 +1624,12 @@ const Preview = ({
           className="ribbon-tools"
           data-disabled={!activeEditor || undefined}
         >
-          <EditorRibbon editor={activeEditor} />
+          <EditorRibbon
+            editor={activeEditor}
+            history={history}
+            canUndo={pageHistory.canUndo}
+            canRedo={pageHistory.canRedo}
+          />
           {!edited && !typing && (
             <span className="ribbon-hint">לחצו על הדף כדי לכתוב בו</span>
           )}
@@ -1345,7 +1641,7 @@ const Preview = ({
         >
           מתעדכן
         </span>
-        {emptyFields.length > 0 && (
+        {(emptyFields.length > 0 || emptyLists.length > 0) && (
           <Menu position="bottom-start">
             <Menu.Target>
               <Button
@@ -1370,6 +1666,22 @@ const Preview = ({
                 <div className="menu-note">לא יופיעו ב-PDF וב-Word</div>
               </Menu.Item>
               <Menu.Divider />
+              {emptyLists.map((parameter) => (
+                <Menu.Item
+                  key={parameter.name}
+                  leftSection={<Icon icon="plus" size={16} />}
+                  onClick={() =>
+                    addItem({
+                      path: [parameter.name],
+                      index: -1,
+                      count: 0,
+                      parameter,
+                    })
+                  }
+                >
+                  הוספת {parameter.label}
+                </Menu.Item>
+              ))}
               {emptyFields.map((field) => (
                 <Menu.Item
                   key={field.key}
@@ -1390,6 +1702,7 @@ const Preview = ({
             </Menu.Dropdown>
           </Menu>
         )}
+        {itemTools && <div className="ribbon-item-tools">{itemTools}</div>}
         <div className="preview-tools">
           <Tooltip label="מצב לילה">
             <ActionIcon
@@ -1438,6 +1751,7 @@ const Preview = ({
         // At 100%, the page has its real size, an A4 page on the screen.
         style={{ width: `calc(min(100%, 794px) * ${(zoom / 100) * fit})` }}
         onPointerMove={onPointerMove}
+        onClick={onClick}
       >
         {edited?.page === undefined && editedField && (
           <div className="new-field">
@@ -1478,8 +1792,11 @@ const Preview = ({
                   setFieldValue(typedField, value)
                 }}
                 history={history}
+                tools={itemTools}
                 emptyPlace={
-                  places.find(({ key }) => key === typedField.key)?.start
+                  places.some(({ key }) => key === typedField.key)
+                    ? findPlace(typedField, typing.start.near)
+                    : undefined
                 }
                 caretLine={caretLine}
                 onEmptyLine={(index) =>
@@ -1492,6 +1809,7 @@ const Preview = ({
                   )
                 }
                 onLeave={leaveField}
+                findNear={(near) => findPlace(typedField, near)}
                 stream={stream}
                 fresh={fresh}
                 container={container}

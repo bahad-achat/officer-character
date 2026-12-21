@@ -19,14 +19,14 @@
     place(line(start: (0%, 100%), end: (100%, 0%)))
   })
 
-  #let multiple(chosen, options) = {
+  #let multiple(name, chosen, options) = {
     for option in options {
-      box(table(columns: (auto, auto), stroke: none, align: horizon, inset: 0pt, {
+      choice-link(name, option, box(table(columns: (auto, auto), stroke: none, align: horizon, inset: 0pt, {
         box(width: 10pt, height: 10pt,  stroke: 1pt, { if option == chosen { x-box } else { none }})
       
         h(5pt)
       },
-      { option }))
+      { option })))
 
       h(5pt)
     }
@@ -36,12 +36,16 @@
       columns: (1fr, ) + options.map((option) => if option.len() > 20 { 50pt } else { 30pt }),
       align: center + horizon,
       title, ..options,
-      ..labels.zip(chosen).map(((label, choice)) => {
-        (label, ) + options.map((option) => {
+      ..labels.zip(chosen).enumerate().map(((index, (label, choice))) => {
+        (label, ) + options.map((option) => choice-link(
+          "ratings-" + str(index + 1),
+          option,
           if option == choice {
             [X]
-          }
-        })
+          } else if json("/preview.json") {
+            box(width: 100%, height: 0.4em)
+          },
+        ))
       }).flatten()
     )
   }
@@ -60,7 +64,7 @@
 
   *החייל/ת משרת/ת תחת פיקודי* #underline[#months-under-command] חודשים.
 
-  *מידת היכרותי עם החייל/ת:* #multiple(familiarity, ("טובה מאוד", "די טובה", "בינונית", "קלושה"))
+  *מידת היכרותי עם החייל/ת:* #multiple("familiarity", familiarity, ("טובה מאוד", "די טובה", "בינונית", "קלושה"))
 
   *תפקידו/ה הנוכחי של החייל/ת (פירוט ברמת בלמ״ס בלבד):* #underline[#current-job-title]
 
@@ -92,7 +96,7 @@
 
   *3. מה מידת המוטיבציה של החייל/ת לצאת קצונה?*
 
-  #multiple(motivation-for-course, ("גבוהה מאוד", "גבוהה", "בינונית", "נמוכה", "אינו/ה רוצה לצאת קצונה"))
+  #multiple("motivation-for-course", motivation-for-course, ("גבוהה מאוד", "גבוהה", "בינונית", "נמוכה", "אינו/ה רוצה לצאת קצונה"))
 
   *4. באילו תחומים עלול/ה החייל/ת להתקשות בקורס קצינים/בתפקיד?*
 
@@ -100,11 +104,11 @@
 
   *5. באיזו מידה מתאים/ה המועמד/ת לקצונה ביחס לחיילים האחרים?*
 
-  #multiple(relative-quality, ("יותר מרוב החיילים בתפקידים דומים", "כמו רוב החיילים בתפקידים דומים", "פחות מרוב החיילים בתפקידים דומים", "אינו/ה מתאים/ה כלל לקצונה"))
+  #multiple("relative-quality", relative-quality, ("יותר מרוב החיילים בתפקידים דומים", "כמו רוב החיילים בתפקידים דומים", "פחות מרוב החיילים בתפקידים דומים", "אינו/ה מתאים/ה כלל לקצונה"))
 
   *6. באיזו מידה תהיה/י מוכן/ה לקבל את החייל/ת כקצין/ה תחת פיקודך?*
 
-  #multiple(accept-as-your-worker, ("במידה רבה מאוד", "במידה רבה", "במידה בינונית", "במידה מועטה", "איני מעוניין/ת כלל"))
+  #multiple("accept-as-your-worker", accept-as-your-worker, ("במידה רבה מאוד", "במידה רבה", "במידה בינונית", "במידה מועטה", "איני מעוניין/ת כלל"))
 
   *פרטי המפקד/ת הישיר/ה*
 
@@ -124,7 +128,7 @@
 
   *1. משך היכרותך עם החייל בחודשים:* #underline[#higher-authority-familiarity-months]
 
-  *מידת ההיכרות:* #multiple(higher-authority-familiarity, ("טובה מאוד", "די טובה", "בינונית", "קלושה", "איני יכול/ה להעריך"))
+  *מידת ההיכרות:* #multiple("higher-authority-familiarity", higher-authority-familiarity, ("טובה מאוד", "די טובה", "בינונית", "קלושה", "איני יכול/ה להעריך"))
 
   *2. תאר/י את מידת ההתאמה של החייל/ת לקצונה, תוך התייחסות לנקודות חוזק וחולשה שלו/ה.*
 
@@ -132,7 +136,7 @@
 
   *3. באיזו מידה תהיה/י מוכן/ה לקבל את המועמד/ת כקצין/ה תחת פיקודך (ללא קשר לאילוצי כ״א)?*
 
-  #multiple(higher-authority-accept-as-your-worker, ("במידה רבה מאוד", "במידה רבה", "במידה בינונית", "במידה מועטה", "איני מעוניין/ת כלל"))
+  #multiple("higher-authority-accept-as-your-worker", higher-authority-accept-as-your-worker, ("במידה רבה מאוד", "במידה רבה", "במידה בינונית", "במידה מועטה", "איני מעוניין/ת כלל"))
 
   *4. הערות נוספות:* #underline[#higher-authority-notes]
 

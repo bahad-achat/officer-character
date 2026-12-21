@@ -1,4 +1,10 @@
-import { Checkbox, SegmentedControl, TagsInput, Textarea } from "@mantine/core"
+import {
+  Checkbox,
+  Radio,
+  SegmentedControl,
+  TagsInput,
+  Textarea,
+} from "@mantine/core"
 import { DatePicker } from "@mantine/dates"
 import { CSSProperties, useEffect, useRef } from "react"
 import { OCDocument } from "../models"
@@ -118,6 +124,19 @@ const FieldEditor = ({
       )
     case "parameter": {
       const change = (value: string) => updateParameterAt(field.path, value)
+      if (field.parameter!.options) {
+        return (
+          <Radio.Group
+            aria-label={field.label}
+            value={field.value}
+            onChange={change}
+          >
+            {field.parameter!.options.map((option) => (
+              <Radio key={option} value={option} label={option} mb={8} />
+            ))}
+          </Radio.Group>
+        )
+      }
       return field.parameter!.isTypst ? (
         <TypstEditor
           label={field.label}

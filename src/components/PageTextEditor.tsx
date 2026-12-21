@@ -2,6 +2,7 @@ import { TextSelection } from "@tiptap/pm/state"
 import { Editor, EditorContent, JSONContent, useEditor } from "@tiptap/react"
 import {
   forwardRef,
+  ReactNode,
   RefObject,
   useEffect,
   useImperativeHandle,
@@ -10,8 +11,8 @@ import {
   useRef,
   useState,
 } from "react"
-import { editorExtensions, OutsideHistory } from "../editorExtensions"
-import { PageChange, TextSelectionRange } from "../pageHistory"
+import { editorExtensions } from "../editorExtensions"
+import { HistoryControls, PageChange, TextSelectionRange } from "../pageHistory"
 import {
   alignField,
   Box,
@@ -39,7 +40,10 @@ export interface PageTextEditorHandle {
 }
 
 /** Where the caret starts: on a letter, or in a place in the text. */
-export type EditingStart = { near: number } & (
+export type EditingStart = {
+  // Where the field starts in the stream, if the pages show it already.
+  near?: number
+} & (
   | { letter: number; after: boolean }
   | { at: "start" | "end" }
   | { selection: TextSelectionRange }
@@ -53,7 +57,9 @@ interface Props {
   value: string
   defaultContent?: JSONContent
   onChange: (value: string, change: Omit<PageChange, "key">) => void
-  history: OutsideHistory
+  history: HistoryControls
+  // Buttons next to the line of the caret, in the page's margin.
+  tools?: ReactNode
   // Where the gray text of an empty field is.
   emptyPlace?: number
   // Where the paragraph of the caret is, when it has no text.
@@ -65,6 +71,8 @@ interface Props {
   container: RefObject<HTMLDivElement>
   scroller: RefObject<HTMLElement>
   start: EditingStart
+  // Finds where the field starts, once the pages show it.
+  findNear: (near?: number) => number | undefined
   // Changes when pages are drawn, or change their size.
   layoutVersion: number
   onEditor: (editor: Editor | null) => void
@@ -211,6 +219,7 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
       defaultContent,
       onChange,
       history,
+      tools,
       emptyPlace,
       caretLine,
       onEmptyLine,
@@ -219,6 +228,7 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
       container,
       scroller,
       start,
+      findNear,
       layoutVersion,
       onEditor,
       onUnmapped,
@@ -251,16 +261,7 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
     )
     // The editor keeps the handler that it was created with.
     const keyHandler = useRef<(event: KeyboardEvent) => boolean>(() => false)
-    const extensions = useMemo(
-      () =>
-        editorExtensions(undefined, {
-          undo: () => latestHistory.current.undo(),
-          redo: () => latestHistory.current.redo(),
-          canUndo: () => latestHistory.current.canUndo(),
-          canRedo: () => latestHistory.current.canRedo(),
-        }),
-      [],
-    )
+    const extensions = useMemo(() => editorExtensions(undefined, false), [])
     const report = (newValue: string, growth: number, composing: boolean) => {
       const before = ownValue.current
       ownValue.current = newValue
@@ -453,6 +454,7 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
       if (!fresh) {
         return
       }
+      near.current = findNear(near.current) ?? near.current ?? 0
       const text = getText()
       const offsets = letterOffsets(text)
       const letters = offsets.map((offset) => text[offset]).join("")
@@ -942,6 +944,11 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
             className="page-caret"
             style={caret}
           />
+        )}
+        {tools && caret && (
+          <div className="page-item-tools" style={{ top: caret.top }}>
+            {tools}
+          </div>
         )}
         <div
           className="page-text-input"

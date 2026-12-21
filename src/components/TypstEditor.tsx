@@ -1,5 +1,7 @@
 import { RichTextEditor } from "@mantine/tiptap"
 import {
+  IconArrowBackUp,
+  IconArrowForwardUp,
   IconColumnInsertLeft,
   IconColumnRemove,
   IconDots,
@@ -27,6 +29,7 @@ import {
 } from "react"
 import { defer, flushDeferred } from "../deferred"
 import { isSpace } from "../pageFields"
+import { HistoryControls } from "../pageHistory"
 import { fetchImage } from "../typst"
 import { editorExtensions } from "../editorExtensions"
 import {
@@ -118,24 +121,34 @@ const TRACKED = [
 ]
 
 /** Renders only when a button changes, and not on every key press. */
+interface PageHistoryProps {
+  history: HistoryControls
+  canUndo: boolean
+  canRedo: boolean
+}
+
 const EditorToolbar = memo(
   ({
     editor,
     importing,
     onImport,
+    history,
+    canUndo,
+    canRedo,
   }: {
     editor: Editor | null
     importing: boolean
     onImport: (file: File | null) => void
-  }) => {
+    // The page has one history for all of its fields.
+  } & Partial<PageHistoryProps>) => {
     useEditorState({
       editor,
       selector: ({ editor }) =>
         editor
           ? [
               ...TRACKED.map((name) => editor.isActive(name)),
-              editor.can().undo(),
-              editor.can().redo(),
+              !history && editor.can().undo(),
+              !history && editor.can().redo(),
             ].join()
           : "",
     })
@@ -208,6 +221,28 @@ const EditorToolbar = memo(
         className="editor-toolbar"
         data-open={open || undefined}
       >
+        {history && (
+          <RichTextEditor.ControlsGroup className="toolbar-history">
+            <RichTextEditor.Control
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={history.undo}
+              disabled={!canUndo}
+              aria-label={LABELS.undoControlLabel}
+              title={LABELS.undoControlLabel}
+            >
+              <IconArrowBackUp size={16} stroke={1.5} />
+            </RichTextEditor.Control>
+            <RichTextEditor.Control
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={history.redo}
+              disabled={!canRedo}
+              aria-label={LABELS.redoControlLabel}
+              title={LABELS.redoControlLabel}
+            >
+              <IconArrowForwardUp size={16} stroke={1.5} />
+            </RichTextEditor.Control>
+          </RichTextEditor.ControlsGroup>
+        )}
         <RichTextEditor.ControlsGroup>
           <RichTextEditor.Bold />
           <RichTextEditor.Italic />
@@ -300,10 +335,12 @@ const EditorToolbar = memo(
             )}
           </FileButton>
         </RichTextEditor.ControlsGroup>
-        <RichTextEditor.ControlsGroup>
-          <RichTextEditor.Undo />
-          <RichTextEditor.Redo />
-        </RichTextEditor.ControlsGroup>
+        {!history && (
+          <RichTextEditor.ControlsGroup>
+            <RichTextEditor.Undo />
+            <RichTextEditor.Redo />
+          </RichTextEditor.ControlsGroup>
+        )}
         {overflowing && open && <div className="toolbar-break" />}
         {overflowing && (
           <RichTextEditor.ControlsGroup className="toolbar-more">
@@ -355,7 +392,10 @@ const useWordImport = (editor: Editor | null) => {
 }
 
 /** The formatting buttons of whichever editor is being used, like in Word. */
-export const EditorRibbon = ({ editor }: { editor: Editor | null }) => {
+export const EditorRibbon = ({
+  editor,
+  ...historyProps
+}: { editor: Editor | null } & PageHistoryProps) => {
   const { importing, importWord } = useWordImport(editor)
   return (
     <RichTextEditor editor={editor} labels={LABELS}>
@@ -363,6 +403,7 @@ export const EditorRibbon = ({ editor }: { editor: Editor | null }) => {
         editor={editor}
         importing={importing}
         onImport={importWord}
+        {...historyProps}
       />
     </RichTextEditor>
   )

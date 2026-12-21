@@ -84,18 +84,33 @@ const connectLocally = () =>
     "/resources/typst_ts_renderer_bg.wasm",
   )
 
+const CDN_COMPILER =
+  "https://cdn.jsdelivr.net/npm/@myriaddreamin/typst-ts-web-compiler@0.7.0/pkg/typst_ts_web_compiler_bg.wasm"
+const CDN_RENDERER =
+  "https://cdn.jsdelivr.net/npm/@myriaddreamin/typst-ts-renderer@0.7.0/pkg/typst_ts_renderer_bg.wasm"
+const CDN_TIMEOUT_MS = 4000
+
 const connect = async () => {
   if (window.matchMedia("(display-mode: standalone)").matches || offline) {
     return connectLocally()
   }
-  try {
-    return await connectFrom(
-      "https://cdn.jsdelivr.net/npm/@myriaddreamin/typst-ts-web-compiler@0.7.0/pkg/typst_ts_web_compiler_bg.wasm",
-      "https://cdn.jsdelivr.net/npm/@myriaddreamin/typst-ts-renderer@0.7.0/pkg/typst_ts_renderer_bg.wasm",
+  // Some networks block the CDN, or never answer, so the site's own copy is
+  // the fallback. A slow answer is fine, but there has to be one.
+  const cdn = connectFrom(CDN_COMPILER, CDN_RENDERER)
+  const noAnswer = new Promise<never>((_, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error("The CDN doesn't answer")),
+      CDN_TIMEOUT_MS,
     )
+    fetch(CDN_COMPILER, { method: "HEAD" })
+      .then(() => clearTimeout(timer))
+      .catch(() => {})
+  })
+  try {
+    return await Promise.race([cdn, noAnswer])
   } catch (e) {
-    // Some networks block the CDN, so the site's own copy is the fallback.
     console.warn("Failed to load the compiler from the CDN", e)
+    cdn.then((connection) => connection.close()).catch(() => {})
     return connectLocally()
   }
 }

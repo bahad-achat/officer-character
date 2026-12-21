@@ -31,7 +31,7 @@ export const config: TemplateInfo = {
         placeholder: "3 ערכים",
       },
       { name: "person-quote", label: "ציטוט", isTypst: true },
-      { name: "is-male", label: "זכר?", placeholder: "כן" },
+      { name: "is-male", label: "זכר?", placeholder: "כן", isData: true },
       { name: "rank", label: "דרגה", placeholder: "סרן" },
       {
         name: "photo",

@@ -1,6 +1,15 @@
 import { TemplateInfo } from "../../typst";
 import typstCode from "./template.typ?raw";
 
+const RATINGS = [
+  "גבוה מאוד",
+  "גבוה",
+  "בינוני",
+  "נמוך",
+  "נמוך מאוד",
+  "לא ניתן להעריך/לא רלוונטי",
+];
+
 export const config: TemplateInfo = {
   typstPreamble: typstCode,
   name: "חוו״ד 870",
@@ -18,6 +27,7 @@ export const config: TemplateInfo = {
       { name: "months-under-command", label: "חודשים תחת פיקודך" },
       {
         name: "familiarity",
+        options: ["טובה מאוד", "די טובה", "בינונית", "קלושה"],
         label: "מידת היכרות",
         tutorial: "קלושה/בינונית/די טובה/טובה מאוד",
       },
@@ -45,6 +55,7 @@ export const config: TemplateInfo = {
       },
       {
         name: "ratings-1",
+        options: RATINGS,
         label: "דירוג מאפיין: עצמאות בביצוע משימות",
         tutorial: (
           <>
@@ -60,6 +71,7 @@ export const config: TemplateInfo = {
       },
       {
         name: "ratings-2",
+        options: RATINGS,
         label: "דירוג מאפיין: תפקוד יעיל בלחץ ועומס",
         tutorial: (
           <>
@@ -75,6 +87,7 @@ export const config: TemplateInfo = {
       },
       {
         name: "ratings-3",
+        options: RATINGS,
         label: "דירוג מאפיין: קבלת החלטות",
         tutorial: (
           <>
@@ -90,6 +103,7 @@ export const config: TemplateInfo = {
       },
       {
         name: "ratings-4",
+        options: RATINGS,
         label: "דירוג מאפיין: משמעת והסתגלות לצרכי המערכת",
         tutorial: (
           <>
@@ -105,6 +119,7 @@ export const config: TemplateInfo = {
       },
       {
         name: "ratings-5",
+        options: RATINGS,
         label: "דירוג מאפיין: יכולת חשיבה ולמידה עצמית",
         tutorial: (
           <>
@@ -120,6 +135,7 @@ export const config: TemplateInfo = {
       },
       {
         name: "ratings-6",
+        options: RATINGS,
         label: "דירוג מאפיין: עבודת צוות",
         tutorial: (
           <>
@@ -135,6 +151,7 @@ export const config: TemplateInfo = {
       },
       {
         name: "ratings-7",
+        options: RATINGS,
         label: "דירוג מאפיין: אומץ, איתנות וקור רוח (רק לקרביים)",
         tutorial: (
           <>
@@ -150,6 +167,7 @@ export const config: TemplateInfo = {
       },
       {
         name: "ratings-8",
+        options: RATINGS,
         label: "דירוג מאפיין: אסרטיביות ויכולת הובלה",
         tutorial: (
           <>
@@ -165,6 +183,7 @@ export const config: TemplateInfo = {
       },
       {
         name: "ratings-9",
+        options: RATINGS,
         label: "דירוג מאפיין: אחריות והשקעה במשימה",
         tutorial: (
           <>
@@ -180,6 +199,7 @@ export const config: TemplateInfo = {
       },
       {
         name: "ratings-10",
+        options: RATINGS,
         label: "דירוג מאפיין: קבלת ביקורת",
         tutorial: (
           <>
@@ -195,6 +215,7 @@ export const config: TemplateInfo = {
       },
       {
         name: "motivation-for-course",
+        options: ["גבוהה מאוד", "גבוהה", "בינונית", "נמוכה", "אינו/ה רוצה לצאת קצונה"],
         label: "מה מידת המוטיבציה של החייל/ת לצאת קצונה?",
       },
       {
@@ -203,12 +224,14 @@ export const config: TemplateInfo = {
       },
       {
         name: "relative-quality",
+        options: ["יותר מרוב החיילים בתפקידים דומים", "כמו רוב החיילים בתפקידים דומים", "פחות מרוב החיילים בתפקידים דומים", "אינו/ה מתאים/ה כלל לקצונה"],
         label: " באיזו מידה מתאים/ה המועמד/ת לקצונה ביחס לחיילים האחרים?",
         tutorial:
           "יותר מרוב החיילים בתפקידים דומים/כמו רוב החיילים בתפקידים דומים/פחות מרוב החיילים בתפקידים דומים/אינו/ה מתאים/ה כלל לקצונה",
       },
       {
         name: "accept-as-your-worker",
+        options: ["במידה רבה מאוד", "במידה רבה", "במידה בינונית", "במידה מועטה", "איני מעוניין/ת כלל"],
         label: " באיזו מידה תהיה/י מוכן/ה לקבל את החייל/ת כקצין/ה תחת פיקודך?",
         tutorial:
           "במידה רבה מאוד/במידה רבה/במידה בינונית/במידה מועטה/איני מעוניין/ת כלל",
@@ -221,6 +244,7 @@ export const config: TemplateInfo = {
       },
       {
         name: "higher-authority-familiarity",
+        options: ["טובה מאוד", "די טובה", "בינונית", "קלושה", "איני יכול/ה להעריך"],
         label: "מידת היכרות של המפקד הישיר",
         tutorial: "טובה מאוד/די טובה/בינונית/קלושה/איני יכול/ה להעריך",
       },
@@ -231,6 +255,7 @@ export const config: TemplateInfo = {
       },
       {
         name: "higher-authority-accept-as-your-worker",
+        options: ["במידה רבה מאוד", "במידה רבה", "במידה בינונית", "במידה מועטה", "איני מעוניין/ת כלל"],
         label:
           "מפקד ישיר - באיזו מידה תהיה/י מוכן/ה לקבל את המועמד/ת כקצין/ה תחת פיקודך (ללא קשר לאילוצי כ״א)?",
       },

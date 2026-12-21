@@ -55,6 +55,7 @@ export const initializeTypst = async () => {
       fetchBytes("/logo.png"),
       fetchBytes("/idf-logo.png"),
     ])
+    compiler.addSource("/preview.json", "false")
     compiler.addSource("/lib.typ", LIBRARY_CODE)
     compiler.mapShadow("/assets/logo.png", logo)
     compiler.mapShadow("/assets/idf-logo.png", idfLogo)
@@ -225,6 +226,8 @@ export interface TemplateParameter {
   lines?: number
   isTypst?: boolean
   isImage?: boolean
+  // The answers that the template knows, which are chosen and not typed.
+  options?: string[]
   // Read by the template and not shown, like a number or a color.
   isData?: boolean
   defaultContent?: JSONContent
@@ -518,6 +521,13 @@ export const compilePdf = (document: OCDocument) =>
 export const renderPreview = (document: OCDocument, original = document) =>
   compileWith(
     document,
-    (compiler) => compiler.renderPreview("/main.typ"),
+    async (compiler) => {
+      compiler.addSource("/preview.json", "true")
+      try {
+        return await compiler.renderPreview("/main.typ")
+      } finally {
+        compiler.addSource("/preview.json", "false")
+      }
+    },
     original,
   )

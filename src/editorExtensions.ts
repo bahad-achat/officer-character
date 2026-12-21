@@ -1,5 +1,4 @@
 import { Link } from "@mantine/tiptap"
-import { Extension } from "@tiptap/core"
 import Highlight from "@tiptap/extension-highlight"
 import Image from "@tiptap/extension-image"
 import Placeholder from "@tiptap/extension-placeholder"
@@ -11,44 +10,9 @@ import TextAlign from "@tiptap/extension-text-align"
 import Underline from "@tiptap/extension-underline"
 import StarterKit from "@tiptap/starter-kit"
 
-/** Undoes changes that are kept outside of the editor. */
-export interface OutsideHistory {
-  undo: () => void
-  redo: () => void
-  canUndo: () => boolean
-  canRedo: () => boolean
-}
-
-const outsideHistory = (history: OutsideHistory) =>
-  Extension.create({
-    name: "outsideHistory",
-    addCommands: () => ({
-      undo:
-        () =>
-        ({ dispatch }) => {
-          // The text is replaced only after this command is done.
-          if (dispatch && history.canUndo()) {
-            setTimeout(history.undo)
-          }
-          return history.canUndo()
-        },
-      redo:
-        () =>
-        ({ dispatch }) => {
-          if (dispatch && history.canRedo()) {
-            setTimeout(history.redo)
-          }
-          return history.canRedo()
-        },
-    }),
-  })
-
-export const editorExtensions = (
-  placeholder?: string,
-  history?: OutsideHistory,
-) => [
-  StarterKit.configure(history ? { history: false } : {}),
-  ...(history ? [outsideHistory(history)] : []),
+/** @param history whether the editor undoes its own changes */
+export const editorExtensions = (placeholder?: string, history = true) => [
+  StarterKit.configure(history ? {} : { history: false }),
   Underline,
   Highlight,
   Table.configure({ resizable: false }),

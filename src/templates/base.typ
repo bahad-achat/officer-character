@@ -2,6 +2,12 @@
   letter-in-memory: true,
   form-870: true,
 )
+// In the preview, answers can be chosen by clicking on them.
+#let choice-link(name, option, body) = if json("/preview.json") {
+  link("choice:" + name + "/" + option, body)
+} else {
+  body
+}
 #let sex-state = state("sex")
 #let author-state = state("author")
 #let post-signature-state = state("post-signature")

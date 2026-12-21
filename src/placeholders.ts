@@ -11,17 +11,17 @@ import type { PreviewPage } from "./typstClient"
  * exported or sent anywhere.
  */
 
-export interface Placeholder {
+export interface MarkedField {
   key: string
-  // The letters of the text, without spaces.
-  letters: string
+  // The letters of the gray text, when the field is empty.
+  letters?: string
 }
 
-/** The place of a placeholder in the stream, up to and without `end`. */
-export interface PlaceholderPlace {
+/** Where a field starts in the stream, and where its gray text ends. */
+export interface FieldPlace {
   key: string
   start: number
-  end: number
+  end?: number
 }
 
 const TITLE_TEXT = "כותרת המסמך"
@@ -29,7 +29,8 @@ const GENERAL_TEXT = "הקלידו כאן"
 // Longer labels usually repeat a question that the page already shows.
 const MAX_LABEL_LENGTH = 16
 
-// Many fields show the same text, so an invisible number tells which is which.
+// The same text may be in many fields, and in the template as well, so in the
+// preview every field starts with an invisible number that tells which it is.
 const ZERO = "\u200c"
 const ONE = "\u200d"
 const PREFIX = ONE + ONE + ONE + ZERO
@@ -46,12 +47,12 @@ const mark = (index: number) =>
     .map((bit) => (bit === "1" ? ONE : ZERO))
     .join("")
 
-const isRichTextEmpty = (node: JSONContent): boolean =>
+export const isRichTextEmpty = (node: JSONContent): boolean =>
   node.type !== "image" &&
   (node.text ?? "").trim() === "" &&
   (node.content ?? []).every(isRichTextEmpty)
 
-const parse = (value: string): JSONContent | undefined => {
+export const parseRichText = (value: string): JSONContent | undefined => {
   try {
     const content = JSON.parse(value)
     return content && typeof content === "object" ? content : undefined
@@ -65,13 +66,14 @@ export const isFieldEmpty = (field: PageField) => {
     return field.blocks.length === 0
   }
   const value: string = field.value ?? ""
-  const content = field.parameter?.isTypst ? parse(value) : undefined
+  const content = field.parameter?.isTypst ? parseRichText(value) : undefined
   return content ? isRichTextEmpty(content) : value.trim() === ""
 }
 
 /** Fields that are typed on the page, and aren't chosen or uploaded. */
 export const isTyped = ({ kind, parameter }: PageField) =>
-  kind === "title" || (kind === "parameter" && !parameter?.isImage)
+  kind === "title" ||
+  (kind === "parameter" && !parameter?.isImage && !parameter?.options)
 
 const getText = ({ kind, parameter }: PageField) =>
   kind === "title"
@@ -96,13 +98,34 @@ const fillRichText = (value: string, text: string) => {
       ? { ...content, content: content.content.map(fill) }
       : content
   }
-  const content = parse(value)
+  const content = parseRichText(value)
   const result = content && fill(content)
   return JSON.stringify(
     filled
       ? result
       : { type: "doc", content: [{ type: "paragraph", content: [node] }] },
   )
+}
+
+/** Adds the number to the first letters of a text. */
+const markRichText = (value: string, number: string) => {
+  let marked = false
+  const visit = (content: JSONContent): JSONContent => {
+    if (marked) {
+      return content
+    }
+    if (content.type === "text" && (content.text ?? "").trim() !== "") {
+      marked = true
+      return { ...content, text: number + content.text }
+    }
+    return content.content
+      ? { ...content, content: content.content.map(visit) }
+      : content
+  }
+  const content = parseRichText(value)
+  const result = content && visit(content)
+  // Without a format it's written in the language of the compiler.
+  return marked ? JSON.stringify(result) : undefined
 }
 
 /** A paragraph of a field that has no text yet, by its number in the field. */
@@ -123,7 +146,7 @@ const fillLine = (value: string, index: number) => {
       : content.content
         ? { ...content, content: content.content.map(fill) }
         : content
-  const content = parse(value)
+  const content = parseRichText(value)
   return content ? JSON.stringify(fill(content)) : value
 }
 
@@ -142,74 +165,72 @@ export const findCaretLine = (pages: PreviewPage[]) => {
 
 /**
  * @param shown which of the empty fields get a placeholder
- * @returns the document to draw, which is the same one when nothing is empty
+ * @returns the document to draw, and its fields by their numbers
  */
-export const fillPlaceholders = (
+export const markFields = (
   document: OCDocument,
   fields: PageField[],
   shown: (field: PageField) => boolean,
   emptyLine?: EmptyLine,
 ) => {
-  const placeholders: Placeholder[] = []
+  const marked: MarkedField[] = []
   let filled = document
-  for (const field of fields) {
-    if (
-      field.key === emptyLine?.key &&
-      field.parameter?.isTypst &&
-      !isFieldEmpty(field)
-    ) {
-      filled = {
-        ...filled,
-        parameters: setIn(
-          filled.parameters,
-          field.path,
-          fillLine(field.value, emptyLine.index),
-        ),
-      }
-      continue
-    }
-    if (
-      placeholders.length >= 1 << BITS ||
-      !isTyped(field) ||
-      field.parameter?.isData ||
-      !isFieldEmpty(field) ||
-      !shown(field)
-    ) {
-      continue
-    }
-    const text = getText(field)
-    const marked = mark(placeholders.length) + text
-    placeholders.push({
-      key: field.key,
-      letters: [...text].filter((c) => !isSpace(c)).join(""),
-    })
+  const setValue = (field: PageField, value: string) => {
     filled =
       field.kind === "title"
-        ? { ...filled, title: marked }
+        ? { ...filled, title: value }
         : {
             ...filled,
-            parameters: setIn(
-              filled.parameters,
-              field.path,
-              field.parameter!.isTypst
-                ? fillRichText(field.value ?? "", marked)
-                : marked,
-            ),
+            parameters: setIn(filled.parameters, field.path, value),
           }
   }
-  return { document: filled, placeholders }
+  for (const field of fields) {
+    if (!isTyped(field) || field.parameter?.isData) {
+      continue
+    }
+    const isEmpty = isFieldEmpty(field)
+    const isRich = field.parameter?.isTypst
+    let value: string =
+      field.kind === "title" ? (document.title ?? "") : (field.value ?? "")
+    if (field.key === emptyLine?.key && isRich && !isEmpty) {
+      value = fillLine(value, emptyLine.index)
+      setValue(field, value)
+    }
+    if (marked.length >= 1 << BITS || (isEmpty && !shown(field))) {
+      continue
+    }
+    const number = mark(marked.length)
+    if (isEmpty) {
+      const text = getText(field)
+      setValue(
+        field,
+        isRich ? fillRichText(value, number + text) : number + text,
+      )
+      marked.push({
+        key: field.key,
+        letters: [...text].filter((c) => !isSpace(c)).join(""),
+      })
+      continue
+    }
+    const markedValue = isRich ? markRichText(value, number) : number + value
+    if (markedValue !== undefined) {
+      setValue(field, markedValue)
+      marked.push({ key: field.key })
+    }
+  }
+  return { document: filled, marked }
 }
 
-/** Finds the placeholders on the pages. Some templates repeat a field. */
-export const findPlaceholders = (
+/** Finds the fields on the pages. Some templates repeat a field. */
+export const findFields = (
   pages: PreviewPage[],
   stream: PageStream,
-  placeholders: Placeholder[],
-): PlaceholderPlace[] => {
-  if (placeholders.length === 0) {
+  marked: MarkedField[],
+): FieldPlace[] => {
+  if (marked.length === 0) {
     return []
   }
-  const places: PlaceholderPlace[] = []
+  const places: FieldPlace[] = []
   pages.forEach((page, index) => {
     const text = getRunTexts(page).join("")
     let letters = 0
@@ -224,21 +245,25 @@ export const findPlaceholders = (
         (sum, bit) => sum * 2 + (bit === ONE ? 1 : 0),
         0,
       )
-      const placeholder = placeholders[number]
-      if (!placeholder) {
+      const field = marked[number]
+      if (!field) {
+        continue
+      }
+      const start = stream.pageStarts[index] + letters
+      if (field.letters === undefined) {
+        places.push({ key: field.key, start })
         continue
       }
       // A template may show only a part of it, like a first name.
-      const start = stream.pageStarts[index] + letters
       let length = 0
       while (
-        length < placeholder.letters.length &&
-        stream.text[start + length] === placeholder.letters[length]
+        length < field.letters.length &&
+        stream.text[start + length] === field.letters[length]
       ) {
         length++
       }
       if (length > 0) {
-        places.push({ key: placeholder.key, start, end: start + length })
+        places.push({ key: field.key, start, end: start + length })
       }
     }
   })

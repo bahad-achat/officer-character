@@ -36,6 +36,7 @@ import {
 import { OCDocument, OCDocuments } from "../models"
 import { flushDeferred } from "../deferred"
 import { setIn } from "../pageFields"
+import { addFirstItems } from "../pageItems"
 import { getTemplates, getTemplatesByGroup } from "../templateRegistry"
 import {
   compilePdf,
@@ -51,28 +52,6 @@ import { Settings } from "./SettingsPage"
 
 const SAVE_DELAY_MS = 300
 const NO_PARAMETERS: TemplateParameter[] = []
-
-/** Fields that can repeat start with one item, which is filled in like a form. */
-const addFirstItems = (
-  parameters: TemplateParameter[],
-  values: Record<string, any> = {},
-) => {
-  let result = values
-  for (const { name, variadic, children = [] } of parameters) {
-    if (!variadic) {
-      continue
-    }
-    const items: any[] = values[name] || [{}]
-    if (!Array.isArray(items)) {
-      continue
-    }
-    const filled = items.map((item) => addFirstItems(children, item ?? {}))
-    if (items !== values[name] || filled.some((item, i) => item !== items[i])) {
-      result = { ...result, [name]: filled }
-    }
-  }
-  return result
-}
 
 const RenameDocumentModal = ({ documentName }: { documentName: string }) => {
   const [name, setName] = useState(documentName)
