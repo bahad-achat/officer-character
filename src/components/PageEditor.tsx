@@ -1,15 +1,10 @@
-import {
-  Checkbox,
-  Radio,
-  SegmentedControl,
-  TagsInput,
-  Textarea,
-} from "@mantine/core"
+import { Checkbox, Radio, SegmentedControl, Textarea } from "@mantine/core"
 import { DatePicker } from "@mantine/dates"
 import { CSSProperties, useEffect, useRef } from "react"
 import { OCDocument } from "../models"
 import { isSpace, PageField } from "../pageFields"
 import { Editor } from "@tiptap/react"
+import RecipientsInput from "./RecipientsInput"
 import TypstEditor from "./TypstEditor"
 
 export interface PageEditing {
@@ -113,7 +108,7 @@ const FieldEditor = ({
     case "to":
     case "da":
       return (
-        <TagsInput
+        <RecipientsInput
           autoFocus
           aria-label={field.label}
           placeholder="הוספת נמען"

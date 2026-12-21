@@ -386,30 +386,24 @@ body,
   text-align: center;
 }
 
+/* A name is opened by a click, or by pressing Backspace after it twice. */
+.recipients .mantine-Pill-label {
+  cursor: text;
+}
+
+.recipients[data-marked] .mantine-Pill-root:not(:has(~ .mantine-Pill-root)) {
+  outline: 2px solid var(--mantine-primary-color-filled);
+}
+
 /* Choosing the kind of a new document, by how it looks. */
 .start {
-  margin-bottom: 32px;
-  padding: 16px 20px 20px;
-  background: var(--canvas);
-  border-radius: 16px;
-}
-
-.start-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 12px;
-}
-
-.start-header h2 {
-  font-size: 16px;
-  font-weight: 500;
-}
-
-.start-row {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 16px;
+  margin-bottom: 32px;
+  padding: 20px;
+  background: var(--canvas);
+  border-radius: 16px;
 }
 
 .template {
@@ -466,6 +460,11 @@ button.template {
 
 .template-plain {
   color: #80868b;
+}
+
+.template-more {
+  background: var(--surface);
+  color: var(--mantine-primary-color-text);
 }
 
 /* The same color as in the list of documents. */
@@ -1466,26 +1465,15 @@ button.template:focus-visible {
 }
 
 @media (max-width: 48em) {
-  /* More of the row is seen by moving it, and a part of a page hints at it. */
+  /* The last two kinds, and a button for all of them. */
   .start {
-    margin-inline: -16px;
-    padding-inline: 16px;
-    border-radius: 0;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    padding: 14px;
   }
 
-  .start-row {
-    display: flex;
-    margin-inline: -16px;
-    padding: 2px 16px;
-    overflow-x: auto;
-    scroll-snap-type: x proximity;
-    scroll-padding-inline: 16px;
-    scrollbar-width: none;
-  }
-
-  .start-row .template {
-    flex: 0 0 116px;
-    scroll-snap-align: start;
+  .start .template:nth-child(n + 3):not(:last-child) {
+    display: none;
   }
 
   .mantine-Modal-inner:has(.gallery-dialog) {

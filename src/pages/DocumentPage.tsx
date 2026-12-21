@@ -8,7 +8,6 @@ import {
   SegmentedControl,
   Select,
   Switch,
-  TagsInput,
   TextInput,
 } from "@mantine/core"
 import { DatePickerInput } from "@mantine/dates"
@@ -26,6 +25,7 @@ import { Link, Navigate, useNavigate, useParams } from "react-router-dom"
 import Icon from "../components/Icon"
 import ParameterEditor from "../components/ParameterEditor"
 import Preview from "../components/Preview"
+import RecipientsInput from "../components/RecipientsInput"
 import SettingsEditor from "../components/SettingsEditor"
 import {
   getLocalStorage,
@@ -497,7 +497,7 @@ const DocumentEditor = ({ documentName }: { documentName: string }) => {
               </Section>
 
               <Section title="נמענים">
-                <TagsInput
+                <RecipientsInput
                   label="אל (נמענים לפעולה)"
                   placeholder={
                     document.to?.length
@@ -509,9 +509,9 @@ const DocumentEditor = ({ documentName }: { documentName: string }) => {
                   data={people}
                   error={findPersonListErrors(document.to ?? [])}
                 />
-                <TagsInput
+                <RecipientsInput
                   label="דע (נמענים לידיעה)"
-                  description="לחצו על אנטר כדי להוסיף"
+                  description="לחיצה על שם שכבר נוסף פותחת אותו לעריכה"
                   placeholder={
                     document.da?.length
                       ? undefined

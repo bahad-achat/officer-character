@@ -34,14 +34,13 @@ import {
 const MIN_DOCUMENTS_FOR_SEARCH = 5
 
 // On the main page, for starting right away.
-const SHOWN_TYPES = 6
+const SHOWN_TYPES = 5
 const COMMON_TYPES = [
   "work",
   "debrief",
   "meeting-summary",
   "plan-approval",
   "risk-management",
-  "form-870",
 ]
 
 /** Starts a new document from the kinds that this person uses. */
@@ -52,29 +51,27 @@ const StartRow = ({ documents }: { documents: OCDocuments }) => {
   ].slice(0, SHOWN_TYPES)
   return (
     <section className="start" aria-label="מסמך חדש">
-      <div className="start-header">
-        <h2>מסמך חדש</h2>
-        <Button
-          variant="subtle"
-          size="compact-md"
-          onClick={() => openNewDocument()}
+      {types.map((type) => (
+        <button
+          key={type}
+          type="button"
+          className="template template-choice"
+          onClick={() => openNewDocument({ type })}
         >
-          כל הסוגים
-        </Button>
-      </div>
-      <div className="start-row">
-        {types.map((type) => (
-          <button
-            key={type}
-            type="button"
-            className="template template-choice"
-            onClick={() => openNewDocument({ type })}
-          >
-            <TemplatePage type={type} />
-            <span className="template-name">{templates[type].name}</span>
-          </button>
-        ))}
-      </div>
+          <TemplatePage type={type} />
+          <span className="template-name">{templates[type].name}</span>
+        </button>
+      ))}
+      <button
+        type="button"
+        className="template template-choice"
+        onClick={() => openNewDocument()}
+      >
+        <span className="template-page template-more">
+          <Icon icon="plus" size={28} />
+        </span>
+        <span className="template-name">כל הסוגים</span>
+      </button>
     </section>
   )
 }
@@ -211,6 +208,13 @@ const DocumentsPage = () => {
     <Container wide>
       <div className="page-header">
         <h1>מסמכים</h1>
+        <Button
+          size="md"
+          onClick={() => openNewDocument()}
+          leftSection={<Icon icon="plus" />}
+        >
+          מסמך חדש
+        </Button>
       </div>
       <StartRow documents={documents} />
       {names.length === 0 ? (
