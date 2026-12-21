@@ -1,3 +1,6 @@
+import { Plugin, Selection } from "@tiptap/pm/state"
+import type { Editor } from "@tiptap/react"
+import { embedImages, getImageFiles, insertImages } from "./images"
 import { Link } from "@mantine/tiptap"
 import Highlight from "@tiptap/extension-highlight"
 import Image from "@tiptap/extension-image"
@@ -10,6 +13,73 @@ import TextAlign from "@tiptap/extension-text-align"
 import Underline from "@tiptap/extension-underline"
 import StarterKit from "@tiptap/starter-kit"
 
+const DocumentImage = Image.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      // In percents of the text's width. Without one it has its own size.
+      width: {
+        default: null,
+        parseHTML: (element) =>
+          parseFloat(element.getAttribute("data-width") ?? "") || null,
+        renderHTML: ({ width }) =>
+          width
+            ? { "data-width": width, style: `width: ${Number(width)}%` }
+            : {},
+      },
+    }
+  },
+  addProseMirrorPlugins() {
+    const { editor } = this
+    const insert = (event: Event, data: DataTransfer | null) => {
+      const files = getImageFiles(data)
+      if (files.length === 0) {
+        return false
+      }
+      event.preventDefault()
+      insertImages(editor as Editor, files)
+      return true
+    }
+    return [
+      new Plugin({
+        props: {
+          handlePaste: (_, event, slice) => {
+            if (insert(event, event.clipboardData)) {
+              return true
+            }
+            let hasLinks = false
+            slice.content.descendants((node) => {
+              hasLinks ||=
+                node.type.name === "image" &&
+                !node.attrs.src?.startsWith("data:")
+            })
+            if (hasLinks) {
+              setTimeout(() => embedImages(editor as Editor))
+            }
+            return false
+          },
+          handleDrop: (view, event) => {
+            if (getImageFiles(event.dataTransfer).length === 0) {
+              return false
+            }
+            const at = view.posAtCoords({
+              left: event.clientX,
+              top: event.clientY,
+            })
+            if (at) {
+              const { tr } = view.state
+              view.dispatch(
+                tr.setSelection(Selection.near(tr.doc.resolve(at.pos))),
+              )
+            }
+            return insert(event, event.dataTransfer)
+          },
+        },
+      }),
+    ]
+  },
+})
+
 /** @param history whether the editor undoes its own changes */
 export const editorExtensions = (placeholder?: string, history = true) => [
   StarterKit.configure(history ? {} : { history: false }),
@@ -20,8 +90,8 @@ export const editorExtensions = (placeholder?: string, history = true) => [
   TableCell,
   TableHeader,
   Link,
-  // Images that are imported from Word are embedded in the document.
-  Image.configure({ allowBase64: true }),
+  // Pictures are embedded in the document.
+  DocumentImage.configure({ allowBase64: true }),
   Placeholder.configure({ placeholder }),
-  TextAlign.configure({ types: ["paragraph"] }),
+  TextAlign.configure({ types: ["paragraph", "image"] }),
 ]

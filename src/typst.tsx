@@ -1,3 +1,4 @@
+import { getImageName, IMAGE_TYPES, prepareImage } from "./images"
 import { getLocalStorage } from "./hooks"
 import { JSONContent } from "@tiptap/react"
 import { IconName } from "./components/Icon"
@@ -10,13 +11,7 @@ import { TypstClient } from "./typstClient"
 
 import { TEMPLATES, LIBRARY_CODE } from "./templates"
 
-export const TYPE_TO_EXTENSION: Record<string, string> = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/gif": "gif",
-  "image/webp": "webp",
-  "image/svg+xml": "svg",
-}
+export const TYPE_TO_EXTENSION = IMAGE_TYPES
 
 declare global {
   interface Window {
@@ -95,8 +90,10 @@ export const fetchImage = async (url: string, fname?: string) => {
 }
 
 export const fetchAllImages = async (d: JSONContent) => {
-  if (d.type === "image") {
-    await fetchImage(d.attrs?.src ?? "", d.attrs?.alt)
+  if (d.type === "image" && d.attrs?.src) {
+    await prepareImage(d.attrs.src, (path, data) =>
+      window.typstCompiler!.mapShadow(path, data),
+    )
   }
 
   const promises: Promise<void>[] = []
@@ -122,8 +119,14 @@ export const tiptapToTypst = (d: JSONContent): string => {
   }
 
   if (d.type === "image") {
-    fetchImage(d.attrs?.src ?? "", d.attrs?.alt)
-    return `#image(${JSON.stringify(d.attrs?.alt ?? "")})`
+    const name = getImageName(d.attrs?.src ?? "")
+    const { width, textAlign } = d.attrs ?? {}
+    const image = name
+      ? `#image(${JSON.stringify(name)}${width ? `, width: ${Number(width)}%` : ""})`
+      : `#box(stroke: 0.5pt + gray, inset: 8pt)[${typstEscape("התמונה לא נטענה")}]`
+    return textAlign && textAlign !== "justify"
+      ? `#align(${textAlign})[${image}]\n\n`
+      : image + "\n\n"
   }
 
   if (d.type === "paragraph") {
@@ -312,9 +315,8 @@ const prepareDocument = async (document: OCDocument) => {
       if (p.isTypst) {
         try {
           const d: JSONContent = JSON.parse(parameters[key])
-          parameters[key] = tiptapToTypst(d)
-
           await fetchAllImages(d)
+          parameters[key] = tiptapToTypst(d)
         } catch (e) {
           console.log(e)
         }

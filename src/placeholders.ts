@@ -70,6 +70,11 @@ export const isFieldEmpty = (field: PageField) => {
   return content ? isRichTextEmpty(content) : value.trim() === ""
 }
 
+/** Whether there are no letters to click on, even if there are pictures. */
+export const isFieldBlank = (field: PageField) =>
+  field.blocks.length === 0 &&
+  (isFieldEmpty(field) || !!parseRichText(field.value ?? ""))
+
 /** Fields that are typed on the page, and aren't chosen or uploaded. */
 export const isTyped = ({ kind, parameter }: PageField) =>
   kind === "title" ||
@@ -100,10 +105,11 @@ const fillRichText = (value: string, text: string) => {
   }
   const content = parseRichText(value)
   const result = content && fill(content)
+  const paragraph = { type: "paragraph", content: [node] }
   return JSON.stringify(
     filled
       ? result
-      : { type: "doc", content: [{ type: "paragraph", content: [node] }] },
+      : { type: "doc", content: [...(content?.content ?? []), paragraph] },
   )
 }
 
@@ -188,7 +194,7 @@ export const markFields = (
     if (!isTyped(field) || field.parameter?.isData) {
       continue
     }
-    const isEmpty = isFieldEmpty(field)
+    const isEmpty = isFieldBlank(field)
     const isRich = field.parameter?.isTypst
     let value: string =
       field.kind === "title" ? (document.title ?? "") : (field.value ?? "")

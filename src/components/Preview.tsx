@@ -3,6 +3,7 @@ import { Editor } from "@tiptap/react"
 import {
   CSSProperties,
   memo,
+  DragEvent as ReactDragEvent,
   MouseEvent as ReactMouseEvent,
   PointerEvent as ReactPointerEvent,
   ReactNode,
@@ -24,6 +25,7 @@ import {
   PageField,
   withoutSpaces,
 } from "../pageFields"
+import { getImageFiles } from "../images"
 import { PageHistory } from "../pageHistory"
 import {
   addFirstItems,
@@ -46,11 +48,13 @@ import {
   findCaretLine,
   FieldPlace,
   findFields,
+  isFieldBlank,
   isFieldEmpty,
   isTyped,
   MarkedField,
   markFields,
 } from "../placeholders"
+import { showFailureMessage } from "../ui-utilities"
 import { renderPreview, TemplateParameter, typstReady } from "../typst"
 import type { Preview as PreviewContent, PreviewPage } from "../typstClient"
 import Icon from "./Icon"
@@ -59,6 +63,8 @@ import PageTextEditor, {
   EditingStart,
   getHistoryKey,
   LeaveDirection,
+  NO_IMAGES,
+  PageImage,
   PageTextEditorHandle,
 } from "./PageTextEditor"
 import { EditorRibbon } from "./TypstEditor"
@@ -538,7 +544,9 @@ const Preview = ({
     defaultValue: true,
   })
   const showAll = pageOnly && showEmpty
-  const typedEmptyKey = emptyFields.find(({ key }) => key === typing?.key)?.key
+  const typedField = fields.find(({ key }) => key === typing?.key)
+  const typedEmptyKey =
+    typedField && isFieldBlank(typedField) ? typedField.key : undefined
   const [emptyLine, setEmptyLine] = useState<EmptyLine>()
   // The pages may be a moment behind the text, so every document that is drawn
   // keeps the fields that it was drawn with.
@@ -806,6 +814,102 @@ const Preview = ({
       bottom: boxes[0].bottom,
     }
   }
+
+  // ---- Pictures
+
+  const getHref = (image: Element) =>
+    image.getAttribute("xlink:href") ?? image.getAttribute("href") ?? ""
+
+  /** The pictures of the fields, in the order that the template has them. */
+  const getFieldImages = (src: string) =>
+    latest.current.fields.flatMap(({ key, value, parameter }) => {
+      const count =
+        parameter?.isTypst && typeof value === "string"
+          ? value.split(JSON.stringify(src)).length - 1
+          : 0
+      return Array.from({ length: count }, (_, index) => ({ key, src, index }))
+    })
+
+  const countImages = (svg: string, src: string) =>
+    svg.split(`"${src}"`).length - 1
+
+  /** The picture of a field that is under the pointer. */
+  const getImageAt = (page: number, sheet: Element, e: MouseEvent) => {
+    const images = [...sheet.querySelectorAll(".typst-image")]
+    const under = images.find((image) => {
+      const rect = image.getBoundingClientRect()
+      return (
+        e.clientX >= rect.left &&
+        e.clientX <= rect.right &&
+        e.clientY >= rect.top &&
+        e.clientY <= rect.bottom
+      )
+    })
+    if (!under) {
+      return undefined
+    }
+    const src = getHref(under)
+    const before =
+      latest.current.pages
+        .slice(0, page)
+        .reduce((count, { svg }) => count + countImages(svg, src), 0) +
+      images
+        .slice(0, images.indexOf(under))
+        .filter((image) => getHref(image) === src).length
+    return getFieldImages(src)[before]
+  }
+
+  const findImage = (key: string, { src, index }: PageImage) => {
+    let nth = getFieldImages(src).findIndex(
+      (image) => image.key === key && image.index === index,
+    )
+    const { pages } = latest.current
+    for (let page = 0; nth >= 0 && page < pages.length; page++) {
+      const count = countImages(pages[page].svg, src)
+      if (nth < count) {
+        return [
+          ...(getSheets()[page]?.querySelectorAll(".typst-image") ?? []),
+        ].filter((image) => getHref(image) === src)[nth]
+      }
+      nth -= count
+    }
+    return undefined
+  }
+
+  const onDrop = (e: ReactDragEvent) => {
+    const files = getImageFiles(e.dataTransfer)
+    const sheet = (e.target as Element).closest(".preview-sheet")
+    if (files.length === 0) {
+      return
+    }
+    e.preventDefault()
+    if (sheet) {
+      flushSync(() =>
+        handlePointer(getSheets().indexOf(sheet), e.nativeEvent, sheet, true),
+      )
+      // The editor puts its caret in place first.
+      setTimeout(() => {
+        if (!textEditor.current?.insertImages(files)) {
+          showFailureMessage(NO_IMAGES)
+        }
+      }, 60)
+    }
+  }
+
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      if (
+        e.target === window.document.body &&
+        getImageFiles(e.clipboardData).length > 0
+      ) {
+        showFailureMessage(
+          "לחצו קודם על המקום בדף שבו התמונה צריכה להיות, ואז הדביקו.",
+        )
+      }
+    }
+    window.addEventListener("paste", onPaste)
+    return () => window.removeEventListener("paste", onPaste)
+  }, [])
 
   const getSheets = () => [
     ...(container.current?.querySelectorAll(".preview-sheet") ?? []),
@@ -1213,6 +1317,18 @@ const Preview = ({
       // The page's own selection would get in the way.
       e.preventDefault()
 
+      const image = isMenu ? undefined : getImageAt(page, sheet, e)
+      if (image) {
+        const { key, ...picture } = image
+        setEdited(undefined)
+        if (typing?.key === key && textEditor.current) {
+          textEditor.current.selectImage(picture)
+        } else {
+          setTyping({ key, start: { image: picture } })
+        }
+        return
+      }
+
       // The line that is closest to the pointer, unless it's far from the text.
       const hit = hitTest(sheet, e.clientX, e.clientY)
       let at =
@@ -1518,7 +1634,9 @@ const Preview = ({
       places.length > 0 &&
       typed.every(isFieldEmpty) &&
       window.matchMedia("(pointer: fine)").matches &&
-      window.document.activeElement === window.document.body
+      // The dialog that created it may still be closing.
+      (window.document.activeElement === window.document.body ||
+        window.document.activeElement?.closest(".gallery"))
     ) {
       setTyping({
         key: places[0].key,
@@ -1542,7 +1660,6 @@ const Preview = ({
     return () => window.removeEventListener("pointerdown", onPointerDown, true)
   }, [typing !== undefined])
 
-  const typedField = fields.find((field) => field.key === typing?.key)
   const item =
     typedField && findItem(parameters, document.parameters, typedField.path)
   const itemTools = item && (
@@ -1752,6 +1869,12 @@ const Preview = ({
         style={{ width: `calc(min(100%, 794px) * ${(zoom / 100) * fit})` }}
         onPointerMove={onPointerMove}
         onClick={onClick}
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes("Files")) {
+            e.preventDefault()
+          }
+        }}
+        onDrop={onDrop}
       >
         {edited?.page === undefined && editedField && (
           <div className="new-field">
@@ -1792,6 +1915,7 @@ const Preview = ({
                   setFieldValue(typedField, value)
                 }}
                 history={history}
+                findImage={(image) => findImage(typedField.key, image)}
                 tools={itemTools}
                 emptyPlace={
                   places.some(({ key }) => key === typedField.key)

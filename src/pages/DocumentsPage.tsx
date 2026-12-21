@@ -2,26 +2,25 @@ import {
   Anchor,
   Button,
   getThemeColor,
-  Select,
   TextInput,
   useMantineTheme,
 } from "@mantine/core"
 import { Dropzone } from "@mantine/dropzone"
-import { modals } from "@mantine/modals"
 import { useEffect, useMemo, useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router-dom"
 import Container from "../components/Container"
 import Icon from "../components/Icon"
+import {
+  documentUrl,
+  getRecentTypes,
+  openNewDocument,
+  TemplatePage,
+} from "../components/NewDocument"
 import OldSiteLink from "../components/OldSiteLink"
 import { getLocalStorage, useLocalStorage } from "../hooks"
 import { OCDocument, OCDocuments } from "../models"
 import { formatFullDate, formatRelativeDate } from "../relativeDate"
-import {
-  getNameToTemplateMap,
-  getTemplates,
-  getTemplatesByGroup,
-} from "../templateRegistry"
-import { TEMPLATE_GROUPS } from "../typst"
+import { getTemplates } from "../templateRegistry"
 import { showFailureMessage } from "../ui-utilities"
 import {
   isWordFile,
@@ -34,75 +33,49 @@ import {
 // With only a few documents, the search is just another thing to look at.
 const MIN_DOCUMENTS_FOR_SEARCH = 5
 
-const documentUrl = (name: string) => `/documents/${encodeURIComponent(name)}`
+// On the main page, for starting right away.
+const SHOWN_TYPES = 6
+const COMMON_TYPES = [
+  "work",
+  "debrief",
+  "meeting-summary",
+  "plan-approval",
+  "risk-management",
+  "form-870",
+]
 
-const CreateDocumentModal = ({
-  setDocuments,
-  documents,
-  name: initialName,
-  kind: initialKind,
-}: {
-  documents: OCDocuments
-  setDocuments: (v: OCDocuments) => void
-  name?: string
-  kind?: string
-}) => {
-  const templates = getTemplates()
-  const templatesByGroup = getTemplatesByGroup()
-  const [type, setType] = useState<string | null>(
-    getNameToTemplateMap(templates)[initialKind ?? ""] ?? null,
-  )
-  const [name, setName] = useState(initialName ?? "")
-  const navigate = useNavigate()
-
-  const exists = documents[name] !== undefined
-  const disabled = name.trim() === "" || exists || type === null
-
-  const submit = () => {
-    if (disabled) {
-      return
-    }
-    setDocuments({
-      ...documents,
-      [name]: { type, modificationDate: new Date().toISOString() },
-    })
-    modals.closeAll()
-    navigate(documentUrl(name))
-  }
-
+/** Starts a new document from the kinds that this person uses. */
+const StartRow = ({ documents }: { documents: OCDocuments }) => {
+  const templates = useMemo(getTemplates, [])
+  const types = [
+    ...new Set([...getRecentTypes(documents, SHOWN_TYPES), ...COMMON_TYPES]),
+  ].slice(0, SHOWN_TYPES)
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault()
-        submit()
-      }}
-    >
-      <TextInput
-        data-autofocus
-        value={name}
-        onChange={(e) => setName(e.currentTarget.value)}
-        label="שם המסמך"
-        error={exists ? "מסמך עם שם כזה כבר קיים" : undefined}
-      />
-      <Select
-        mt="md"
-        value={type}
-        onChange={setType}
-        data={TEMPLATE_GROUPS.map((group) => ({
-          group,
-          items: (templatesByGroup[group] ?? [])
-            .sort((a, b) => templates[a].name.localeCompare(templates[b].name))
-            .map((item) => ({ value: item, label: templates[item].name })),
-        }))}
-        label="סוג"
-        placeholder="בחירת סוג מסמך"
-        searchable
-        nothingFoundMessage="אין סוג מסמך כזה"
-      />
-      <Button fullWidth mt="lg" type="submit" disabled={disabled}>
-        יצירת המסמך
-      </Button>
-    </form>
+    <section className="start" aria-label="מסמך חדש">
+      <div className="start-header">
+        <h2>מסמך חדש</h2>
+        <Button
+          variant="subtle"
+          size="compact-md"
+          onClick={() => openNewDocument()}
+        >
+          כל הסוגים
+        </Button>
+      </div>
+      <div className="start-row">
+        {types.map((type) => (
+          <button
+            key={type}
+            type="button"
+            className="template template-choice"
+            onClick={() => openNewDocument({ type })}
+          >
+            <TemplatePage type={type} />
+            <span className="template-name">{templates[type].name}</span>
+          </button>
+        ))}
+      </div>
+    </section>
   )
 }
 
@@ -150,22 +123,9 @@ const DocumentsPage = () => {
   const navigate = useNavigate()
   const location = useLocation()
 
-  const createDocument = (kind?: string, name?: string) =>
-    modals.open({
-      title: "מסמך חדש",
-      children: (
-        <CreateDocumentModal
-          documents={documents}
-          setDocuments={setDocuments}
-          kind={kind}
-          name={name}
-        />
-      ),
-    })
-
   useEffect(() => {
     if (location.state?.create) {
-      createDocument(location.state.create.kind, location.state.create.name)
+      openNewDocument(location.state.create)
       navigate(".", { state: {} })
     }
   }, [location])
@@ -251,20 +211,14 @@ const DocumentsPage = () => {
     <Container wide>
       <div className="page-header">
         <h1>מסמכים</h1>
-        <Button
-          size="md"
-          onClick={() => createDocument()}
-          leftSection={<Icon icon="plus" />}
-        >
-          מסמך חדש
-        </Button>
       </div>
+      <StartRow documents={documents} />
       {names.length === 0 ? (
         <div className="empty">
           <h2>עדיין אין כאן מסמכים</h2>
           <p>
             באתר תוכלו לכתוב מסמכים בצורה נוחה והוא יעזור לכם לייצר אותם עם
-            כתיבה צבאית נכונה. צרו מסמך חדש, או קראו קודם את{" "}
+            כתיבה צבאית נכונה. בחרו למעלה סוג של מסמך, או קראו קודם את{" "}
             <Anchor component={Link} to="/guide" fz="inherit">
               מדריך הכתיבה
             </Anchor>

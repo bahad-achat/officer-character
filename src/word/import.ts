@@ -1,36 +1,24 @@
 import { Editor, JSONContent } from "@tiptap/react"
 import mammoth from "mammoth/mammoth.browser.js"
 import { editorExtensions } from "../editorExtensions"
+import { shrinkImage } from "../images"
+import { LIST_INDENT, RECIPIENT_STYLE_NAME, SENDER_STYLE_NAME } from "./styles"
 import { TYPE_TO_EXTENSION } from "../typst"
 
-const MAX_IMAGE_SIZE = 1000 // pixels
-const MAX_IMAGE_LENGTH = 200_000 // characters
-
 const CENTERED = "oc-centered"
-
-// Documents are kept in the local storage, which is limited to about 5MB.
-const shrinkImage = async (src: string): Promise<string> => {
-  const image = new Image()
-  image.src = src
-  await image.decode()
-  const scale = Math.min(
-    1,
-    MAX_IMAGE_SIZE / Math.max(image.naturalWidth, image.naturalHeight),
-  )
-  if (scale === 1 && src.length <= MAX_IMAGE_LENGTH) {
-    return src
-  }
-
-  const canvas = window.document.createElement("canvas")
-  canvas.width = Math.round(image.naturalWidth * scale)
-  canvas.height = Math.round(image.naturalHeight * scale)
-  const context = canvas.getContext("2d")!
-  context.fillStyle = "white"
-  context.fillRect(0, 0, canvas.width, canvas.height)
-  context.drawImage(image, 0, 0, canvas.width, canvas.height)
-  const result = canvas.toDataURL("image/jpeg", 0.8)
-  return result.length < src.length ? result : src
-}
+const LETTERHEAD = "oc-letterhead"
+// Paragraphs that continue an item of a list, by its level.
+const IN_ITEM = "oc-in-item-"
+const ITEM_LEVELS = [1, 2, 3, 4, 5, 6]
+// The site adds these by itself, so only what's between them is the text.
+const LETTERHEAD_STYLES = [
+  SENDER_STYLE_NAME,
+  RECIPIENT_STYLE_NAME,
+  "title",
+  "salutation",
+  "closing",
+  "signature",
+]
 
 export interface WordImport {
   html: string
@@ -39,6 +27,7 @@ export interface WordImport {
 
 /** Converts a .docx file to HTML that only uses what our editor supports. */
 export const importFromWord = async (file: File): Promise<WordImport> => {
+  let isOurs = false
   const { value } = await mammoth.convertToHtml(
     { arrayBuffer: await file.arrayBuffer() },
     {
@@ -46,20 +35,79 @@ export const importFromWord = async (file: File): Promise<WordImport> => {
         "u => u",
         "highlight => mark",
         `p[style-name='${CENTERED}'] => p.${CENTERED}:fresh`,
+        `p[style-name='${LETTERHEAD}'] => p.${LETTERHEAD}:fresh`,
+        ...ITEM_LEVELS.map(
+          (level) =>
+            `p[style-name='${IN_ITEM}${level}'] => p.${IN_ITEM}${level}:fresh`,
+        ),
       ],
-      // Mammoth ignores alignment, so centered paragraphs get a marker style.
-      transformDocument: (mammoth as any).transforms.paragraph(
-        (paragraph: any) =>
-          paragraph.alignment === "center" &&
-          !paragraph.numbering &&
-          !/^heading/i.test(paragraph.styleName ?? "")
+      transformDocument: (document: any) => {
+        const { transforms } = mammoth as any
+        // Only our own files have this style.
+        transforms.paragraph((paragraph: any) => {
+          isOurs ||= paragraph.styleName === SENDER_STYLE_NAME
+          return paragraph
+        })(document)
+        return transforms.paragraph((paragraph: any) => {
+          const style = paragraph.styleName ?? ""
+          if (isOurs && LETTERHEAD_STYLES.includes(style.toLowerCase())) {
+            return { ...paragraph, styleId: LETTERHEAD, styleName: LETTERHEAD }
+          }
+          const isHeading = /^heading/i.test(style)
+          const level = Math.round(
+            (Number(paragraph.indent?.start) || 0) / LIST_INDENT,
+          )
+          if (isOurs && !paragraph.numbering && level > 0) {
+            const styleId = `${IN_ITEM}${Math.min(level, ITEM_LEVELS.length)}`
+            return { ...paragraph, styleId, styleName: styleId }
+          }
+          if (isHeading && paragraph.numbering) {
+            // It's an item of a list, and its style is what makes it bold.
+            return {
+              ...transforms.run((run: any) => ({ ...run, isBold: true }))(
+                paragraph,
+              ),
+              styleId: null,
+              styleName: null,
+            }
+          }
+          // Mammoth ignores alignment, so centered paragraphs get a marker.
+          return paragraph.alignment === "center" &&
+            !paragraph.numbering &&
+            !isHeading
             ? { ...paragraph, styleId: CENTERED, styleName: CENTERED }
-            : paragraph,
-      ),
+            : paragraph
+        })(document)
+      },
     } as any,
   )
 
   const body = new DOMParser().parseFromString(value, "text/html").body
+
+  // Word only indents them, and here they're a part of the item, which also
+  // keeps the numbers of the items after them.
+  for (const level of ITEM_LEVELS) {
+    body.querySelectorAll(`p.${IN_ITEM}${level}`).forEach((paragraph) => {
+      const list = paragraph.previousElementSibling
+      paragraph.removeAttribute("class")
+      if (!list?.matches("ol, ul")) {
+        return
+      }
+      let item = list.lastElementChild!
+      for (let i = 1; i < level; i++) {
+        item =
+          item.querySelector(":scope > ol:last-child, :scope > ul:last-child")
+            ?.lastElementChild ?? item
+      }
+      const next = paragraph.nextElementSibling
+      item.append(paragraph)
+      if (next?.tagName === list.tagName) {
+        list.append(...next.children)
+        next.remove()
+      }
+    })
+  }
+  body.querySelectorAll(`p.${LETTERHEAD}`).forEach((p) => p.remove())
 
   // The documents have no headings or header cells, only bold text.
   body.querySelectorAll("h1, h2, h3, h4, h5, h6").forEach((heading) => {

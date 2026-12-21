@@ -2,6 +2,7 @@ import { RichTextEditor } from "@mantine/tiptap"
 import {
   IconArrowBackUp,
   IconArrowForwardUp,
+  IconClipboard,
   IconColumnInsertLeft,
   IconColumnRemove,
   IconDots,
@@ -12,7 +13,8 @@ import {
 } from "@tabler/icons-react"
 
 import { Editor, JSONContent, useEditor, useEditorState } from "@tiptap/react"
-import { Alert, Anchor, Button, FileButton, TextInput } from "@mantine/core"
+import { Alert, Button, FileButton, TextInput } from "@mantine/core"
+import { Dropzone } from "@mantine/dropzone"
 import Icon from "./Icon"
 import { canonicalize } from "../errorChecking"
 import { useLocalStorage } from "../hooks"
@@ -30,7 +32,7 @@ import {
 import { defer, flushDeferred } from "../deferred"
 import { isSpace } from "../pageFields"
 import { HistoryControls } from "../pageHistory"
-import { fetchImage } from "../typst"
+import { embedImages, insertImages } from "../images"
 import { editorExtensions } from "../editorExtensions"
 import {
   loadWordImport,
@@ -41,45 +43,91 @@ import {
 
 const InsertImageModal = ({ editor }: { editor: Editor }) => {
   const [url, setUrl] = useState("")
+  const [loading, setLoading] = useState(false)
   const submit = async () => {
-    const fname = await fetchImage(url)
-    editor.chain().focus().setImage({ src: url, alt: fname }).run()
-    modals.closeAll()
+    setLoading(true)
+    editor.chain().focus().setImage({ src: url.trim() }).run()
+    if ((await embedImages(editor)) === 0) {
+      modals.closeAll()
+    }
+    setLoading(false)
   }
 
   return (
     <>
+      <Dropzone
+        className="drop"
+        accept={["image/*"]}
+        onDrop={(files) => {
+          modals.closeAll()
+          insertImages(editor, files)
+        }}
+      >
+        <Icon icon="image" />
+        בחרו תמונה, או גררו אותה לכאן
+      </Dropzone>
+      <p className="image-hint">
+        אפשר גם להעתיק תמונה מכל מקום ולהדביק אותה ישר במסמך.
+      </p>
       <TextInput
-        data-autofocus
         value={url}
         onChange={(e) => setUrl(e.currentTarget.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter") {
+          if (e.key === "Enter" && url.trim()) {
             e.preventDefault()
             submit()
           }
         }}
-        label="כתובת התמונה"
+        label="או כתובת של תמונה מהאינטרנט"
         leftSection={<Icon icon="link" />}
-        placeholder="https://i.imgur.com/XXXXXX.png"
+        dir="ltr"
       />
-      <Alert mt="xs" color="yellow" icon={<Icon icon="exclamation" />}>
-        לא כל הקישורים עובדים! אם הקישור לא עובד לכם, נסו להעלות את התמונה ל-
-        <Anchor href="https://imgur.com">imgur</Anchor> ולהשתמש בקישור משם!
-        (יכולים להיעזר{" "}
-        <Anchor href="https://imgur-direct-links.vercel.app/">באתר הבא</Anchor>{" "}
-        כדי לחלץ כתובת תמונה)
-      </Alert>
       <Button
         fullWidth
         mt="xs"
+        variant="default"
+        loading={loading}
+        disabled={!url.trim()}
         leftSection={<Icon icon="plus" />}
         onClick={submit}
       >
-        הוספה
+        הוספה מהכתובת
       </Button>
     </>
   )
+}
+
+const IMAGE_SIZES = [
+  { width: 33, label: "תמונה קטנה" },
+  { width: 66, label: "תמונה בינונית" },
+  { width: 100, label: "תמונה ברוחב הדף" },
+]
+
+// Phones have no Ctrl+V, and the hidden editor of the page has no menu.
+const canPaste =
+  window.matchMedia("(pointer: coarse)").matches && !!navigator.clipboard?.read
+
+const pasteFromClipboard = async (editor: Editor) => {
+  try {
+    const images: Blob[] = []
+    for (const item of await navigator.clipboard.read()) {
+      const image = item.types.find((type) => type.startsWith("image/"))
+      if (item.types.includes("text/html") && !image) {
+        const html = await (await item.getType("text/html")).text()
+        editor.view.pasteHTML(html)
+      } else if (image) {
+        images.push(await item.getType(image))
+      } else if (item.types.includes("text/plain")) {
+        editor.view.pasteText(await (await item.getType("text/plain")).text())
+      }
+    }
+    if (images.length > 0) {
+      await insertImages(editor, images)
+    }
+  } catch (e) {
+    // The person may also just close the browser's question.
+    console.warn("Nothing was pasted", e)
+  }
 }
 
 // Reading the whole text is slow in long documents, so it waits for a moment.
@@ -118,6 +166,7 @@ const TRACKED = [
   "orderedList",
   "link",
   "table",
+  "image",
 ]
 
 /** Renders only when a button changes, and not on every key press. */
@@ -147,6 +196,7 @@ const EditorToolbar = memo(
         editor
           ? [
               ...TRACKED.map((name) => editor.isActive(name)),
+              editor.getAttributes("image").width,
               !history && editor.can().undo(),
               !history && editor.can().redo(),
             ].join()
@@ -240,6 +290,45 @@ const EditorToolbar = memo(
               title={LABELS.redoControlLabel}
             >
               <IconArrowForwardUp size={16} stroke={1.5} />
+            </RichTextEditor.Control>
+          </RichTextEditor.ControlsGroup>
+        )}
+        {canPaste && (
+          <RichTextEditor.ControlsGroup>
+            <RichTextEditor.Control
+              onClick={() => editor && pasteFromClipboard(editor)}
+              aria-label="הדבקה"
+              title="הדבקה"
+            >
+              <IconClipboard size={16} stroke={1.5} />
+            </RichTextEditor.Control>
+          </RichTextEditor.ControlsGroup>
+        )}
+        {editor?.isActive("image") && (
+          <RichTextEditor.ControlsGroup>
+            {IMAGE_SIZES.map(({ width, label }) => (
+              <RichTextEditor.Control
+                key={width}
+                active={editor.getAttributes("image").width === width}
+                onClick={() =>
+                  editor
+                    .chain()
+                    .focus()
+                    .updateAttributes("image", { width })
+                    .run()
+                }
+                aria-label={label}
+                title={label}
+              >
+                <span className="image-size">{width}%</span>
+              </RichTextEditor.Control>
+            ))}
+            <RichTextEditor.Control
+              onClick={() => editor.chain().focus().deleteSelection().run()}
+              aria-label="מחיקת התמונה"
+              title="מחיקת התמונה"
+            >
+              <Icon icon="trash" size={16} />
             </RichTextEditor.Control>
           </RichTextEditor.ControlsGroup>
         )}

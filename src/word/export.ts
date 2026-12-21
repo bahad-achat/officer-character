@@ -1,13 +1,19 @@
 import {
   AlignmentType,
   BorderStyle,
+  CheckBox,
+  ColumnBreak,
   Document,
   ExternalHyperlink,
   Footer,
   Header,
+  HorizontalPositionAlign,
+  HorizontalPositionRelativeFrom,
+  IFloating,
   ILevelsOptions,
   ImageRun,
   LevelFormat,
+  OnOffElement,
   Packer,
   PageNumber,
   PageOrientation,
@@ -18,13 +24,17 @@ import {
   TableCell,
   TableLayoutType,
   TableRow,
+  TabStopType,
   TextRun,
+  TextWrappingType,
   UnderlineType,
   VerticalAlign,
+  VerticalPositionRelativeFrom,
   WidthType,
 } from "docx"
 import { OCDocument } from "../models"
 import { PreparedDocument, queryWordContent } from "../typst"
+import { getWordStyles, LIST_INDENT, STYLES } from "./styles"
 
 // Typst serializes its content tree as plain JSON: every element has a "func"
 // name, and its fields sit next to it.
@@ -50,8 +60,14 @@ interface LoadedImage {
   height: number
 }
 
-interface EnumItem {
+interface Marker {
   reference: string
+  level: number
+  instance?: number
+}
+
+interface EnumItem {
+  marker: Marker
   // Only one nested list can share its parent's numbering. Any other nested
   // list in the same item needs its own, otherwise Word continues counting.
   nestedUsed: boolean
@@ -62,7 +78,10 @@ interface BlockContext {
   enumDepth: number
   listDepth: number
   enumItem?: EnumItem
+  // Without one, the paragraph has the alignment of its style.
   alignment?: Alignment
+  // The style of regular paragraphs.
+  paragraphStyle?: string
   style: RunStyle
   width: number
 }
@@ -70,7 +89,8 @@ interface BlockContext {
 const CM = 567 // twips
 const PAGE_WIDTH = 11906
 const PAGE_HEIGHT = 16838
-const LIST_INDENT = 425
+const COLUMN_GAP = 600
+const COLUMN = 6 * CM // of the sender's details and the signature
 const MAX_LEVEL = 5
 
 // Templates that don't use the standard letter layout (see base.typ).
@@ -98,17 +118,31 @@ const INLINE_BLOCKERS = new Set([
   "stack",
 ])
 
-const NO_BORDER = { style: BorderStyle.NONE, size: 0, color: "auto" }
-const NO_BORDERS = {
-  top: NO_BORDER,
-  bottom: NO_BORDER,
-  left: NO_BORDER,
-  right: NO_BORDER,
-  insideHorizontal: NO_BORDER,
-  insideVertical: NO_BORDER,
-}
 const LINE = { style: BorderStyle.SINGLE, size: 6, color: "000000" }
-const CELL_LINES = { top: LINE, bottom: LINE, left: LINE, right: LINE }
+const BOX = { top: LINE, bottom: LINE, left: LINE, right: LINE }
+const NO_LINE = { style: BorderStyle.NONE, size: 0, color: "auto" }
+const NO_LINES = {
+  top: NO_LINE,
+  bottom: NO_LINE,
+  left: NO_LINE,
+  right: NO_LINE,
+}
+
+// Letters in English keep their own direction, like when they're typed in Word.
+const LATIN =
+  /[A-Za-z][A-Za-z0-9@._'’&/:+-]*(?: +[A-Za-z][A-Za-z0-9@._'’&/:+-]*)*/g
+
+// These are written at the end of the line, like in base.typ.
+const RESPONSIBILITY = /(?:אחריות|אחראי).*תג.?ב.*/
+
+// The indentation belongs to the level, so moving an item in or out in Word
+// moves its text as well.
+const levelStyle = (level: number) => ({
+  paragraph: {
+    indent: { start: (level + 1) * LIST_INDENT, hanging: LIST_INDENT },
+  },
+  run: { bold: false, underline: { type: UnderlineType.NONE } },
+})
 
 // Matches the numbering in base.typ: 1. א. 1) א) (1) (א)
 const numberingLevels = (startLevel: number, start: number): ILevelsOptions[] =>
@@ -118,6 +152,7 @@ const numberingLevels = (startLevel: number, start: number): ILevelsOptions[] =>
     format: level % 2 === 0 ? LevelFormat.DECIMAL : LevelFormat.HEBREW1,
     alignment: AlignmentType.LEFT,
     start: level === startLevel ? start : 1,
+    style: levelStyle(level),
   }))
 
 /** Merges nested sequences, so that neighbouring items end up in one list. */
@@ -219,23 +254,22 @@ const findImagePaths = (value: unknown, paths = new Set<string>()) => {
 }
 
 class WordConverter {
-  readonly numbering: { reference: string; levels: ILevelsOptions[] }[] = []
+  // One definition for all of the lists, like in a document that was written in
+  // Word, and more of them only for lists that start in the middle.
+  readonly numbering = [{ reference: "numbers", levels: numberingLevels(0, 1) }]
+  private instances = 0
+  // Of the paragraph that is being written, in twips.
+  private textWidth = 0
+  // The paragraph after a table is a little farther from it.
+  private isAfterTable = false
   readonly afterSignature: TypstNode[] = []
 
   constructor(
     private images: Map<string, LoadedImage>,
-    private lineDistance: number,
     private plainTables: boolean,
   ) {}
 
-  get spacing() {
-    return {
-      line: Math.round(240 * this.lineDistance),
-      after: Math.round(80 * this.lineDistance),
-    }
-  }
-
-  run(text: string, style: RunStyle = {}) {
+  run(text: string, style: RunStyle = {}, rightToLeft = true) {
     return new TextRun({
       text,
       bold: style.bold,
@@ -244,7 +278,7 @@ class WordConverter {
       size: style.size,
       underline: style.underline ? { type: UnderlineType.SINGLE } : undefined,
       highlight: style.highlight ? "yellow" : undefined,
-      rightToLeft: true,
+      rightToLeft: rightToLeft || undefined,
     })
   }
 
@@ -253,18 +287,46 @@ class WordConverter {
       .split("\n")
       .flatMap((line, index) => [
         ...(index > 0 ? [new TextRun({ break: 1 })] : []),
-        ...(line !== "" ? [this.run(line, style)] : []),
+        ...this.languageRuns(line, style),
       ])
   }
 
-  image(path: string, size: { width?: number; height?: number }, max: number) {
+  languageRuns(text: string, style: RunStyle = {}) {
+    const runs: TextRun[] = []
+    let end = 0
+    for (const match of text.matchAll(LATIN)) {
+      if (match.index > end) {
+        runs.push(this.run(text.slice(end, match.index), style))
+      }
+      runs.push(this.run(match[0], style, false))
+      end = match.index + match[0].length
+    }
+    if (end < text.length) {
+      runs.push(this.run(text.slice(end), style))
+    }
+    return runs
+  }
+
+  /** In pixels, for a size in percents of the text's width. */
+  partOfText(size: unknown) {
+    const percents = /([\d.]+)%/.exec(String(size ?? ""))
+    return percents && parseFloat(percents[1]) > 0
+      ? (((this.textWidth / 1440) * 96) / 100) * parseFloat(percents[1])
+      : undefined
+  }
+
+  image(
+    path: string,
+    size: { width?: number; height?: number },
+    max: number,
+    floating?: IFloating,
+  ) {
     const image = this.images.get(normalizePath(path))
     if (!image) {
       return undefined
     }
     const ratio = image.width / image.height
-    let width =
-      size.width ?? (size.height ? size.height * ratio : image.width)
+    let width = size.width ?? (size.height ? size.height * ratio : image.width)
     let height = width / ratio
     if (size.width && size.height) {
       // Fit inside the box without distorting the image.
@@ -283,6 +345,7 @@ class WordConverter {
       type: image.type,
       data: image.data,
       transformation: { width: Math.round(width), height: Math.round(height) },
+      floating,
     })
   }
 
@@ -290,10 +353,22 @@ class WordConverter {
     nodes: TypstNode[],
     style: RunStyle,
     box: { width?: number; height?: number } = {},
+    // Bold is a part of the style of titles.
+    isTitle = false,
   ): ParagraphChild[] {
     return nodes.flatMap((node): ParagraphChild[] => {
       switch (node.func) {
         case "text":
+          // Blank lines to fill in by hand, which are underlined in the PDF.
+          if (/^(?:_ ){8,}$/.test(String(node.text))) {
+            return [
+              this.run("_".repeat(Math.round(node.text.length * 0.75)), {
+                ...style,
+                underline: false,
+              }),
+            ]
+          }
+          return this.textRuns(String(node.text), style)
         case "symbol":
         case "raw":
           return this.textRuns(String(node.text ?? ""), style)
@@ -305,7 +380,11 @@ class WordConverter {
         case "parbreak":
           return [new TextRun({ break: 1 })]
         case "strong":
-          return this.inline(childrenOf(node), { ...style, bold: true }, box)
+          return this.inline(
+            childrenOf(node),
+            isTitle ? style : { ...style, bold: true },
+            box,
+          )
         case "emph":
           return this.inline(childrenOf(node), { ...style, italics: true }, box)
         case "underline":
@@ -347,10 +426,12 @@ class WordConverter {
           const run = this.image(
             node.source,
             {
-              width: toPixels(parsePoints(node.width) ?? box.width),
+              width:
+                this.partOfText(node.width) ??
+                toPixels(parsePoints(node.width) ?? box.width),
               height: toPixels(parsePoints(node.height) ?? box.height),
             },
-            600,
+            this.partOfText("100%")!,
           )
           return run ? [run] : []
         }
@@ -361,7 +442,14 @@ class WordConverter {
           }
           const children = childrenOf(node)
           if (size.width === 10 && size.height === 10) {
-            return [this.run(children.length > 0 ? "☒" : "☐", style)]
+            // A real check box, which is marked by clicking on it.
+            return [
+              new CheckBox({
+                checked: children.length > 0,
+                checkedState: { value: "2612", font: "MS Gothic" },
+                uncheckedState: { value: "2610", font: "MS Gothic" },
+              }),
+            ]
           }
           if (children.length === 0 && node.stroke) {
             return [this.run("________", style)]
@@ -379,36 +467,42 @@ class WordConverter {
     })
   }
 
-  newNumbering(level: number, start: number) {
-    const reference = `enum-${this.numbering.length}`
+  /** The numbers of a new list. */
+  newNumbering(level: number, start: number): Marker {
+    if (level === 0 && start === 1) {
+      return { reference: "numbers", level, instance: this.instances++ }
+    }
+    const reference = `numbers-${this.numbering.length}`
     this.numbering.push({ reference, levels: numberingLevels(level, start) })
-    return reference
+    return { reference, level }
   }
 
   enumBlocks(items: TypstNode[], start: number, context: BlockContext) {
     const level = Math.min(context.enumDepth, MAX_LEVEL)
     const parent = context.enumItem
-    let reference: string
+    let marker: Marker
     if (parent && !parent.nestedUsed && start === 1) {
-      reference = parent.reference
+      marker = { ...parent.marker, level }
       parent.nestedUsed = true
     } else {
-      reference = this.newNumbering(level, start)
+      marker = this.newNumbering(level, start)
     }
 
-    return items.flatMap((item) =>
-      this.blocks(
-        childrenOf(item),
+    return items.flatMap((item) => {
+      const children = childrenOf(item)
+      return this.blocks(
+        children,
         {
           ...context,
           indent: context.indent + LIST_INDENT,
           width: context.width - LIST_INDENT,
           enumDepth: context.enumDepth + 1,
-          enumItem: { reference, nestedUsed: false },
+          enumItem: { marker, nestedUsed: false },
         },
-        { reference, level },
-      ),
-    )
+        marker,
+        isSectionTitle(children) ? level + 1 : undefined,
+      )
+    })
   }
 
   listBlocks(items: TypstNode[], context: BlockContext) {
@@ -424,37 +518,67 @@ class WordConverter {
         {
           reference: "bullets",
           level: Math.min(context.listDepth, MAX_LEVEL),
+          instance: 0,
         },
       ),
     )
   }
 
-  /** @param marker the number or bullet that the first paragraph should get. */
+  /**
+   * @param marker the number or bullet that the first paragraph should get
+   * @param heading the level of the first paragraph, if it's a section's title
+   */
   blocks(
     nodes: TypstNode[],
     context: BlockContext,
-    marker?: { reference: string; level: number },
+    marker?: Marker,
+    heading?: number,
   ): Block[] {
     const result: Block[] = []
     let pending: TypstNode[] = []
+    let pageBreakBefore: true | undefined
+    let hasColumnBreak = false
 
-    const addParagraph = (children: ParagraphChild[]) => {
+    const addParagraph = (
+      children: ParagraphChild[],
+      tabStops?: { type: typeof TabStopType.RIGHT; position: number }[],
+    ) => {
+      const afterTable = this.isAfterTable
+      this.isAfterTable = false
+      const listIndent = marker && (marker.level + 1) * LIST_INDENT
       result.push(
         new Paragraph({
-          children,
+          children: hasColumnBreak
+            ? [new TextRun({ children: [new ColumnBreak()] }), ...children]
+            : children,
           bidirectional: true,
+          style: heading
+            ? STYLES.headings[Math.min(heading, 3) - 1]
+            : marker
+              ? STYLES.list
+              : context.paragraphStyle,
           alignment: context.alignment,
-          spacing: this.spacing,
+          spacing: afterTable ? { before: 120 } : undefined,
           numbering: marker,
-          indent: {
-            left: context.indent,
-            hanging: marker ? LIST_INDENT : undefined,
-          },
+          pageBreakBefore,
+          tabStops,
+          // Only what the list doesn't have already.
+          indent:
+            context.indent === (listIndent ?? 0)
+              ? undefined
+              : {
+                  left: context.indent,
+                  hanging: marker ? LIST_INDENT : undefined,
+                },
         }),
       )
       marker = undefined
+      heading = undefined
+      pageBreakBefore = undefined
+      hasColumnBreak = false
     }
     const flush = () => {
+      this.textWidth = context.width
       const isBlank = (node: TypstNode) =>
         node.func === "space" ||
         node.func === "metadata" ||
@@ -466,7 +590,39 @@ class WordConverter {
         pending.pop()
       }
       if (pending.length > 0) {
-        addParagraph(this.inline(pending, context.style))
+        const last = pending[pending.length - 1]
+        const text = last.func === "text" ? String(last.text) : ""
+        const at = text.search(RESPONSIBILITY)
+        if (at !== -1 && (at > 0 || pending.length > 1)) {
+          addParagraph(
+            [
+              ...this.inline(
+                [
+                  ...pending.slice(0, -1),
+                  { ...last, text: text.slice(0, at).trimEnd() },
+                ],
+                context.style,
+              ),
+              new TextRun({ children: ["\t"] }),
+              ...this.textRuns(text.slice(at), context.style),
+            ],
+            [
+              {
+                type: TabStopType.RIGHT,
+                position: context.indent + context.width,
+              },
+            ],
+          )
+        } else {
+          addParagraph(
+            this.inline(
+              pending,
+              heading ? { ...context.style, bold: undefined } : context.style,
+              {},
+              heading !== undefined,
+            ),
+          )
+        }
       }
       pending = []
     }
@@ -474,6 +630,13 @@ class WordConverter {
     const flushBeforeBlock = () => {
       flush()
       if (marker) {
+        addParagraph([])
+      }
+    }
+
+    // Word joins tables that have nothing between them.
+    const separateTables = () => {
+      if (pageBreakBefore || this.isAfterTable) {
         addParagraph([])
       }
     }
@@ -529,17 +692,26 @@ class WordConverter {
         case "table":
         case "grid":
           flushBeforeBlock()
+          separateTables()
           result.push(...this.table(node, context))
+          this.isAfterTable = true
           break
         case "rect":
           flushBeforeBlock()
+          separateTables()
           result.push(...this.frame(node, context))
+          this.isAfterTable = true
           break
         case "heading":
           flush()
           pending = childrenOf(node).flatMap((child) =>
             // The logo and title of form 870 are laid out using a table.
-            child.func === "table" ? childrenOf(child).flatMap(childrenOf) : child,
+            child.func === "table"
+              ? childrenOf(child).flatMap((cell) => [
+                  ...childrenOf(cell),
+                  { func: "space" },
+                ])
+              : child,
           )
           {
             const previous = context
@@ -554,10 +726,12 @@ class WordConverter {
         case "pagebreak":
           flush()
           // A trailing page break would only leave an empty page.
-          if (nodes.slice(i + 1).some((n) => !["space", "parbreak"].includes(n.func))) {
-            result.push(
-              new Paragraph({ bidirectional: true, pageBreakBefore: true }),
-            )
+          if (
+            nodes
+              .slice(i + 1)
+              .some((n) => !["space", "parbreak"].includes(n.func))
+          ) {
+            pageBreakBefore = true
           }
           break
         case "align": {
@@ -582,14 +756,20 @@ class WordConverter {
           marker = undefined
           break
         }
-        case "v":
         case "colbreak":
+          flush()
+          hasColumnBreak = true
+          break
+        case "v":
           flush()
           break
         default:
           flush()
-          result.push(...this.blocks(childrenOf(node), context, marker))
+          result.push(
+            ...this.blocks(childrenOf(node), context, marker, heading),
+          )
           marker = undefined
+          heading = undefined
       }
     }
     flush()
@@ -599,16 +779,10 @@ class WordConverter {
     return result
   }
 
-  spacer() {
-    return new Paragraph({
-      bidirectional: true,
-      spacing: { before: 0, after: 0, line: 120 },
-    })
-  }
-
   frame(node: TypstNode, context: BlockContext): Block[] {
     return [
       new Table({
+        style: STYLES.table,
         visuallyRightToLeft: true,
         layout: TableLayoutType.FIXED,
         width: { size: context.width, type: WidthType.DXA },
@@ -618,7 +792,6 @@ class WordConverter {
           new TableRow({
             children: [
               new TableCell({
-                borders: CELL_LINES,
                 margins: { top: 120, bottom: 60, left: 140, right: 140 },
                 width: { size: context.width, type: WidthType.DXA },
                 children: this.cellBlocks(childrenOf(node), {
@@ -630,11 +803,11 @@ class WordConverter {
           }),
         ],
       }),
-      this.spacer(),
     ]
   }
 
   cellBlocks(nodes: TypstNode[], context: BlockContext): Block[] {
+    this.isAfterTable = false
     const blocks = this.blocks(nodes, {
       ...context,
       indent: 0,
@@ -644,7 +817,12 @@ class WordConverter {
     })
     // Word requires every cell to end with a paragraph.
     if (blocks.length === 0 || blocks[blocks.length - 1] instanceof Table) {
-      blocks.push(this.spacer())
+      blocks.push(
+        new Paragraph({
+          bidirectional: true,
+          style: context.paragraphStyle,
+        }),
+      )
     }
     return blocks
   }
@@ -708,30 +886,29 @@ class WordConverter {
       const hasList = content.some((c) =>
         ["enum", "list", "item"].includes(c.func),
       )
-      const width = widths
-        .slice(x, x + colspan)
-        .reduce((sum, w) => sum + w, 0)
+      const width = widths.slice(x, x + colspan).reduce((sum, w) => sum + w, 0)
       rows[y] ??= []
       rows[y].push(
         new TableCell({
           columnSpan: colspan,
           rowSpan: rowspan,
-          borders: hasLines ? CELL_LINES : NO_BORDERS,
+          borders: hasLines ? undefined : NO_LINES,
           verticalAlign: VerticalAlign.CENTER,
           width: { size: width, type: WidthType.DXA },
-          margins: { top: 60, bottom: 0, left: 80, right: 80 },
+          // Narrow columns have no room for the regular margins.
+          margins: width < 1000 ? { left: 20, right: 20 } : undefined,
           shading: isHeader
             ? { type: ShadingType.CLEAR, color: "auto", fill: "CCCCCC" }
             : undefined,
           children: this.cellBlocks(content, {
             ...context,
-            width: width - 160,
-            style: {
-              ...context.style,
-              bold: isHeader || context.style.bold,
-            },
-            alignment:
-              hasList || !hasLines ? undefined : AlignmentType.CENTER,
+            width: width - (width < 1000 ? 40 : 160),
+            paragraphStyle: !hasLines
+              ? undefined
+              : isHeader
+                ? STYLES.tableTitle
+                : STYLES.tableText,
+            alignment: hasList && hasLines ? AlignmentType.LEFT : undefined,
           }),
         }),
       )
@@ -744,18 +921,28 @@ class WordConverter {
 
     return [
       new Table({
+        style: hasLines ? STYLES.table : undefined,
         visuallyRightToLeft: true,
         layout: TableLayoutType.FIXED,
         width: { size: widths.reduce((a, b) => a + b, 0), type: WidthType.DXA },
         indent: { size: context.indent, type: WidthType.DXA },
         columnWidths: widths,
-        borders: hasLines ? undefined : NO_BORDERS,
+        borders: hasLines
+          ? undefined
+          : { ...NO_LINES, insideHorizontal: NO_LINE, insideVertical: NO_LINE },
         rows: Array.from(
           { length: rows.length },
-          (_, i) => new TableRow({ children: rows[i] ?? [] }),
+          (_, i) =>
+            new TableRow({
+              children: rows[i] ?? [],
+              cantSplit: true,
+              // Titles are repeated when the table goes on to another page.
+              tableHeader:
+                (i === 0 && hasLines && !this.plainTables && rows.length > 1) ||
+                undefined,
+            }),
         ),
       }),
-      this.spacer(),
     ]
   }
 
@@ -763,53 +950,27 @@ class WordConverter {
    * Stretches every line across the whole column, as required in military
    * letters. Word only stretches justified lines that end with a line break.
    */
-  stretched(lines: { text: string; bold?: boolean }[]) {
+  stretched(
+    style: string,
+    lines: { text: string; bold?: boolean }[],
+    options: { border?: boolean; children?: ParagraphChild[] } = {},
+  ) {
     return new Paragraph({
       bidirectional: true,
-      alignment: AlignmentType.BOTH,
-      spacing: { line: 240, after: 0 },
-      children: lines.flatMap((line) => [
-        this.run(line.text, { bold: line.bold }),
-        new TextRun({ break: 1 }),
-      ]),
-    })
-  }
-
-  sideBySide(right: Block[], left: Block[], leftBorder = false) {
-    const leftWidth = 6 * CM
-    const rightWidth = PAGE_WIDTH - 5 * CM - leftWidth
-    const cell = (children: Block[], width: number, border: boolean) =>
-      new TableCell({
-        children,
-        borders: border ? CELL_LINES : NO_BORDERS,
-        width: { size: width, type: WidthType.DXA },
-        margins: { left: border ? 120 : 0, right: border ? 120 : 0 },
-      })
-    return new Table({
-      visuallyRightToLeft: true,
-      layout: TableLayoutType.FIXED,
-      borders: NO_BORDERS,
-      width: { size: rightWidth + leftWidth, type: WidthType.DXA },
-      columnWidths: [rightWidth, leftWidth],
-      rows: [
-        new TableRow({
-          cantSplit: true,
-          children: [
-            cell(right, rightWidth, false),
-            cell(left, leftWidth, leftBorder),
-          ],
-        }),
+      style,
+      border: options.border ? BOX : undefined,
+      children: [
+        ...(options.children ?? []),
+        ...lines.flatMap((line) => [
+          this.run(line.text, { bold: line.bold }),
+          new TextRun({ break: 1 }),
+        ]),
       ],
     })
   }
 
-  line(children: ParagraphChild[], alignment?: Alignment) {
-    return new Paragraph({
-      bidirectional: true,
-      alignment,
-      spacing: this.spacing,
-      children,
-    })
+  line(style: string, children: ParagraphChild[]) {
+    return new Paragraph({ bidirectional: true, style, children })
   }
 
   letterhead({ parameters, layout }: PreparedDocument): Block[] {
@@ -817,7 +978,27 @@ class WordConverter {
       ...(parameters["for-civillians"] ? ["assets/idf-logo.png"] : []),
       ...(layout.logos.length > 0 ? layout.logos : ["assets/logo.png"]),
     ]
-      .map((logo) => this.image(logo, { width: 68, height: 68 }, 68))
+      .map((logo, i) =>
+        // Next to the details, and not in a table, so both are easy to edit.
+        this.image(logo, { width: 68, height: 68 }, 68, {
+          horizontalPosition: {
+            relative: HorizontalPositionRelativeFrom.MARGIN,
+            ...(i === 0
+              ? { align: HorizontalPositionAlign.RIGHT }
+              : {
+                  offset:
+                    (PAGE_WIDTH - 5 * CM) * 635 - (68 * (i + 1) + 8 * i) * 9525,
+                }),
+          },
+          verticalPosition: {
+            relative: VerticalPositionRelativeFrom.PARAGRAPH,
+            offset: 0,
+          },
+          wrap: { type: TextWrappingType.SQUARE },
+          margins: { top: 0, bottom: 0, left: 114300, right: 114300 },
+          layoutInCell: true,
+        }),
+      )
       .filter((logo) => logo !== undefined)
 
     const nonEmpty = (text: string) =>
@@ -833,47 +1014,57 @@ class WordConverter {
     const phones =
       phoneIndex === -1 ? "" : layout.senderDetails.slice(phoneIndex)
 
+    const border = layout.authorBorder
     const blocks: Block[] = [
-      this.sideBySide(
-        [new Paragraph({ bidirectional: true, children: logos })],
+      this.stretched(
+        STYLES.sender,
         [
-          this.stretched([
-            ...nonEmpty(unit).map((text) => ({ text, bold: true })),
-            ...nonEmpty(phones).map((text) => ({ text })),
-          ]),
-          ...(parameters.hebdate
-            ? [
-                this.stretched([
-                  { text: parameters.hebdate.join(" ") },
-                  { text: parameters.engdate.join(" ") },
-                ]),
-              ]
-            : []),
+          ...nonEmpty(unit).map((text) => ({ text, bold: true })),
+          ...nonEmpty(phones).map((text) => ({ text })),
         ],
-        layout.authorBorder,
+        { border, children: logos },
       ),
+      ...(parameters.hebdate
+        ? [
+            this.stretched(
+              STYLES.sender,
+              [
+                { text: parameters.hebdate.join(" ") },
+                { text: parameters.engdate.join(" ") },
+              ],
+              { border },
+            ),
+          ]
+        : []),
     ]
 
     const recipients = (value: string[] | string) =>
       [value].flat().filter((recipient) => recipient !== "")
     for (const to of recipients(parameters.to)) {
-      blocks.push(this.line([this.run(`אל: ${to}`, { underline: true })]))
+      blocks.push(
+        this.line(
+          STYLES.recipient,
+          this.languageRuns(`אל: ${to}`, { underline: true }),
+        ),
+      )
     }
     for (const da of recipients(parameters.da)) {
-      blocks.push(this.line([this.run(`דע: ${da}`)]))
+      blocks.push(this.line(STYLES.recipient, this.languageRuns(`דע: ${da}`)))
     }
     if (parameters.title) {
       if (layout.greeting) {
-        blocks.push(this.line([this.run(`${layout.greeting},`)]))
+        blocks.push(
+          this.line(STYLES.greeting, this.languageRuns(`${layout.greeting},`)),
+        )
       }
       blocks.push(
-        this.line(
-          [
-            this.run("הנדון: "),
-            this.run(parameters.title, { bold: true, underline: true }),
-          ],
-          AlignmentType.CENTER,
-        ),
+        this.line(STYLES.title, [
+          this.run("הנדון: "),
+          ...this.languageRuns(parameters.title, {
+            bold: true,
+            underline: true,
+          }),
+        ]),
       )
     }
     return blocks
@@ -888,22 +1079,79 @@ class WordConverter {
         226,
       )
     return [
-      this.spacer(),
-      this.sideBySide(
-        [new Paragraph({ bidirectional: true })],
-        [
-          this.line([this.run("בברכה,")]),
-          ...(signature ? [this.line([signature], AlignmentType.CENTER)] : []),
-          this.stretched([
-            { text: `${layout.rank} ${parameters.author}` },
-            ...layout.jobTitle
-              .split("\n")
-              .filter((line) => line.trim() !== "")
-              .map((text) => ({ text: text.trim() })),
-          ]),
-        ],
-      ),
+      this.line(STYLES.closing, [this.run("בברכה,")]),
+      ...(signature
+        ? [
+            new Paragraph({
+              bidirectional: true,
+              style: STYLES.closing,
+              alignment: AlignmentType.CENTER,
+              children: [signature],
+            }),
+          ]
+        : []),
+      this.stretched(STYLES.signature, [
+        { text: `${layout.rank} ${parameters.author}` },
+        ...layout.jobTitle
+          .split("\n")
+          .filter((line) => line.trim() !== "")
+          .map((text) => ({ text: text.trim() })),
+      ]),
     ]
+  }
+}
+
+/** Whether a numbered item is a title, in bold, of what is written under it. */
+const isSectionTitle = (nodes: TypstNode[]) => {
+  const isBlank = (node: TypstNode) =>
+    ["space", "parbreak", "metadata"].includes(node.func)
+  const start = nodes.findIndex((node) => !isBlank(node))
+  let end = start
+  while (end !== -1 && nodes[end]?.func === "strong") {
+    do {
+      end++
+    } while (nodes[end]?.func === "space")
+  }
+  return (
+    start !== -1 &&
+    end > start &&
+    nodes.slice(end).some((n) => !isBlank(n)) &&
+    (nodes[end].func === "parbreak" || INLINE_BLOCKERS.has(nodes[end].func))
+  )
+}
+
+/**
+ * Two things that the library writes differently than Word does.
+ *
+ * The section goes from right to left, which is what puts the first column on
+ * the right. And only a list that starts again says so, and only for its first
+ * level: with the library's instructions for every level, Word may start the
+ * numbers again in the middle of a list after it was edited.
+ */
+const writeLikeWord = (file: Document) => {
+  const { numbering, documentWrapper } = file as any
+  const create = numbering.createConcreteNumberingInstance.bind(numbering)
+  numbering.createConcreteNumberingInstance = (...list: unknown[]) => {
+    create(...list)
+    for (const list of numbering.concreteNumberingMap.values()) {
+      const startsAgain = list.reference === "numbers" && list.instance > 0
+      let level = 0
+      list.root = list.root.filter(
+        ({ rootKey }: { rootKey: string }) =>
+          rootKey !== "w:lvlOverride" || (level++ === 0 && startsAgain),
+      )
+    }
+  }
+
+  for (const section of documentWrapper.document.body.sections) {
+    const grid = section.root.findIndex(
+      ({ rootKey }: { rootKey: string }) => rootKey === "w:docGrid",
+    )
+    section.root.splice(
+      grid === -1 ? section.root.length : grid,
+      0,
+      new OnOffElement("w:bidi"),
+    )
   }
 }
 
@@ -943,111 +1191,114 @@ export const exportToWord = async (
     indent: 0,
     enumDepth: 0,
     listDepth: 0,
-    alignment: AlignmentType.BOTH,
     style: {},
-    width: (landscape ? PAGE_HEIGHT : PAGE_WIDTH) - 2 * margin,
+    width: landscape
+      ? (PAGE_HEIGHT - 2 * margin - COLUMN_GAP) / 2
+      : PAGE_WIDTH - 2 * margin,
   }
   const converter = new WordConverter(
     images,
-    landscape ? 1 : layout.lineDistance,
     PLAIN_TABLE_TEMPLATES.includes(document.type),
   )
 
+  const body = converter.blocks(flatten(content), context)
   const children: Block[] = [
     ...(standalone ? [] : converter.letterhead(prepared)),
-    ...converter.blocks(flatten(content), context),
+    // An empty document has a line to start writing in.
+    ...(body.length > 0 ? body : [new Paragraph({ bidirectional: true })]),
     ...(standalone ? [] : converter.signature(prepared)),
     ...converter.blocks(converter.afterSignature, context),
   ]
   if (children[children.length - 1] instanceof Table) {
-    children.push(converter.spacer())
+    // Word requires a paragraph at the end.
+    children.push(new Paragraph({ bidirectional: true }))
   }
 
-  const centered = (runs: TextRun[]) =>
-    new Paragraph({
-      bidirectional: true,
-      alignment: AlignmentType.CENTER,
-      children: runs,
-    })
-  const secretness = () =>
-    centered([
+  const secretness = (style: string) =>
+    converter.line(style, [
       converter.run(parameters.secretness, { bold: true, underline: true }),
     ])
+  const footer = standalone
+    ? []
+    : [
+        ...(["סודי", "סודי ביותר"].includes(parameters.secretness)
+          ? [secretness(STYLES.footer)]
+          : []),
+        ...(layout.slogan
+          ? [
+              converter.line(
+                STYLES.footer,
+                converter.languageRuns(layout.slogan, { italics: true }),
+              ),
+            ]
+          : []),
+      ]
 
-  return Packer.toBlob(
-    new Document({
-      title: parameters.title,
-      creator: parameters.author,
-      styles: {
-        default: {
-          document: {
-            run: {
-              font: layout.useDavidCLM ? "David CLM" : "David",
-              size: landscape ? 20 : document.type === "letter-in-memory" ? 36 : 24,
-            },
-          },
-        },
-      },
-      numbering: {
-        config: [
-          {
-            reference: "bullets",
-            levels: ["•", "◦", "▪", "•", "◦", "▪"].map((text, level) => ({
-              level,
-              text,
-              format: LevelFormat.BULLET,
-              alignment: AlignmentType.LEFT,
-            })),
-          },
-          ...converter.numbering,
-        ],
-      },
-      sections: [
-        {
-          properties: {
-            page: {
-              size: {
-                width: PAGE_WIDTH,
-                height: PAGE_HEIGHT,
-                orientation: landscape
-                  ? PageOrientation.LANDSCAPE
-                  : PageOrientation.PORTRAIT,
-              },
-              margin: {
-                top: margin,
-                bottom: margin,
-                left: margin,
-                right: margin,
-              },
-            },
-          },
-          headers: standalone
-            ? undefined
-            : {
-                default: new Header({
-                  children: [
-                    secretness(),
-                    centered([
-                      new TextRun({ children: [PageNumber.CURRENT] }),
-                    ]),
-                  ],
-                }),
-              },
-          footers:
-            standalone || !layout.slogan
-              ? undefined
-              : {
-                  default: new Footer({
-                    children: [
-                      centered([
-                        converter.run(layout.slogan, { italics: true }),
-                      ]),
-                    ],
-                  }),
-                },
-          children,
-        },
-      ],
+  const file = new Document({
+    title: parameters.title,
+    creator: parameters.author,
+    lastModifiedBy: parameters.author,
+    externalStyles: getWordStyles({
+      font: layout.useDavidCLM ? "David CLM" : "David",
+      size: landscape ? 20 : document.type === "letter-in-memory" ? 36 : 24,
+      lineDistance: landscape ? 1 : layout.lineDistance,
+      columnIndent: context.width - COLUMN,
     }),
-  )
+    numbering: {
+      config: [
+        {
+          reference: "bullets",
+          levels: ["•", "◦", "▪", "•", "◦", "▪"].map((text, level) => ({
+            level,
+            text,
+            format: LevelFormat.BULLET,
+            alignment: AlignmentType.LEFT,
+            style: levelStyle(level),
+          })),
+        },
+        ...converter.numbering,
+      ],
+    },
+    sections: [
+      {
+        properties: {
+          page: {
+            size: {
+              width: PAGE_WIDTH,
+              height: PAGE_HEIGHT,
+              orientation: landscape
+                ? PageOrientation.LANDSCAPE
+                : PageOrientation.PORTRAIT,
+            },
+            margin: {
+              top: margin,
+              bottom: margin,
+              left: margin,
+              right: margin,
+            },
+          },
+          column: landscape ? { count: 2, space: COLUMN_GAP } : undefined,
+        },
+        headers: standalone
+          ? undefined
+          : {
+              default: new Header({
+                children: [
+                  secretness(STYLES.header),
+                  converter.line(STYLES.header, [
+                    new TextRun({ children: [PageNumber.CURRENT] }),
+                  ]),
+                ],
+              }),
+            },
+        footers:
+          footer.length === 0
+            ? undefined
+            : { default: new Footer({ children: footer }) },
+        children,
+      },
+    ],
+  })
+  writeLikeWord(file)
+  return Packer.toBlob(file)
 }

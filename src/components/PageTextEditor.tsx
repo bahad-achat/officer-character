@@ -1,7 +1,8 @@
-import { TextSelection } from "@tiptap/pm/state"
+import { NodeSelection, Selection, TextSelection } from "@tiptap/pm/state"
 import { Editor, EditorContent, JSONContent, useEditor } from "@tiptap/react"
 import {
   forwardRef,
+  PointerEvent as ReactPointerEvent,
   ReactNode,
   RefObject,
   useEffect,
@@ -12,6 +13,8 @@ import {
   useState,
 } from "react"
 import { editorExtensions } from "../editorExtensions"
+import { getImageFiles, insertImages } from "../images"
+import { showFailureMessage } from "../ui-utilities"
 import { HistoryControls, PageChange, TextSelectionRange } from "../pageHistory"
 import {
   alignField,
@@ -29,14 +32,28 @@ import {
 } from "../pageText"
 import { isSpace, PageField } from "../pageFields"
 
+// The part of an A4 page between its margins.
+const TEXT_PART = 16 / 21
+export const NO_IMAGES =
+  "כאן אפשר לכתוב רק טקסט. לחצו על שדה של תוכן והדביקו בו את התמונה."
+
 export type PointerMode = "set" | "extend" | "word" | "paragraph"
 
 export interface PageTextEditorHandle {
   /** Puts the caret before or after a letter of the stream. */
   pointer: (letter: number, after: boolean, mode: PointerMode) => void
   isSelected: (letter: number) => boolean
+  selectImage: (image: PageImage) => void
+  /** Returns whether this field can have pictures. */
+  insertImages: (files: File[]) => boolean
   /** Shows an older or a newer text, without reporting it as a change. */
   restore: (value: string, selection: TextSelectionRange) => void
+}
+
+/** A picture of a field: one of those in it that look the same. */
+export interface PageImage {
+  src: string
+  index: number
 }
 
 /** Where the caret starts: on a letter, or in a place in the text. */
@@ -47,6 +64,7 @@ export type EditingStart = {
   | { letter: number; after: boolean }
   | { at: "start" | "end" }
   | { selection: TextSelectionRange }
+  | { image: PageImage }
 )
 
 export type LeaveDirection = "up" | "down" | "next" | "previous"
@@ -58,6 +76,8 @@ interface Props {
   defaultContent?: JSONContent
   onChange: (value: string, change: Omit<PageChange, "key">) => void
   history: HistoryControls
+  /** The picture's element on the page, if it's drawn. */
+  findImage: (image: PageImage) => Element | undefined
   // Buttons next to the line of the caret, in the page's margin.
   tools?: ReactNode
   // Where the gray text of an empty field is.
@@ -219,6 +239,7 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
       defaultContent,
       onChange,
       history,
+      findImage,
       tools,
       emptyPlace,
       caretLine,
@@ -334,6 +355,48 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
       return t.selectionDirection === "backward"
         ? [t.selectionEnd, t.selectionStart]
         : [t.selectionStart, t.selectionEnd]
+    }
+
+    const getSelectedImage = (): PageImage | undefined => {
+      const selection = rich && editor?.state.selection
+      if (
+        !(selection instanceof NodeSelection) ||
+        selection.node.type.name !== "image"
+      ) {
+        return undefined
+      }
+      const { src } = selection.node.attrs
+      let index = 0
+      editor!.state.doc.nodesBetween(0, selection.from, (node, pos) => {
+        if (pos < selection.from && node.attrs.src === src) {
+          index++
+        }
+      })
+      return { src, index }
+    }
+
+    const selectImage = ({ src, index }: PageImage) => {
+      if (!editor) {
+        return
+      }
+      let at: number | undefined
+      let count = 0
+      editor.state.doc.descendants((node, pos) => {
+        if (node.type.name === "image" && node.attrs.src === src) {
+          if (count++ === index) {
+            at = pos
+          }
+        }
+      })
+      if (at !== undefined) {
+        editor.view.dispatch(
+          editor.state.tr.setSelection(
+            NodeSelection.create(editor.state.doc, at),
+          ),
+        )
+        editor.view.focus()
+        changed()
+      }
     }
 
     const select = (anchor: number, head: number) => {
@@ -587,6 +650,7 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
     const [drawing, setDrawing] = useState<{
       caret?: Rect
       selection: Rect[]
+      image?: Rect
     }>({ selection: [] })
     const lastCaret = useRef<Rect>()
 
@@ -610,9 +674,21 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
         lastCaret.current = caretRect
       }
 
+      const picture = getSelectedImage()
+      const pictureBox = picture && findImage(picture)?.getBoundingClientRect()
+      const image = pictureBox && {
+        left: pictureBox.left - origin.left,
+        top: pictureBox.top - origin.top,
+        width: pictureBox.width,
+        height: pictureBox.height,
+      }
+      if (image) {
+        caretRect = { ...image, width: 2, height: 16 }
+      }
+
       // The selection is drawn line by line.
       const selection: Rect[] = []
-      if (anchor !== head) {
+      if (anchor !== head && !picture) {
         const from = Math.min(anchor, head)
         const to = Math.max(anchor, head)
         for (const line of getLines(current, stream, getBox)) {
@@ -634,7 +710,7 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
           })
         }
       }
-      setDrawing({ caret: caretRect, selection })
+      setDrawing({ caret: caretRect, selection, image })
 
       // Like any editor, the caret is kept on the screen.
       const view = scroller.current
@@ -703,6 +779,19 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
         view?.scrollBy({
           top: view.clientHeight * (event.key === "PageUp" ? -0.85 : 0.85),
         })
+        return true
+      }
+
+      if (rich && editor && getSelectedImage() && /^Arrow/.test(event.key)) {
+        const { doc, selection, tr } = editor.state
+        const forward = event.key === "ArrowLeft" || event.key === "ArrowDown"
+        editor.view.dispatch(
+          tr.setSelection(
+            forward
+              ? Selection.near(doc.resolve(selection.to), 1)
+              : Selection.near(doc.resolve(selection.from), -1),
+          ),
+        )
         return true
       }
 
@@ -825,6 +914,14 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
     // ---- Pointing on the page
 
     useImperativeHandle(ref, () => ({
+      selectImage,
+      insertImages: (files) => {
+        if (!rich || !editor) {
+          return false
+        }
+        insertImages(editor, files)
+        return true
+      },
       isSelected: (place) => {
         const letter = layout.current && letterAt(layout.current, place)
         if (!layout.current || letter === undefined) {
@@ -875,7 +972,10 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
     // Typing may continue right away, before the page is drawn again.
     const started = useRef(false)
     useEffect(() => {
-      if (!("letter" in start)) {
+      if ("image" in start) {
+        started.current = true
+        selectImage(start.image)
+      } else if (!("letter" in start)) {
         started.current = true
         const end = getText().length
         const [anchor, head] =
@@ -926,7 +1026,54 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
       }
     }, [editor])
 
-    const caret = drawing.caret
+    // ---- The size of a picture
+
+    const [resizing, setResizing] = useState<number>()
+    const resize = (event: ReactPointerEvent, side: "left" | "right") => {
+      const picture = getSelectedImage()
+      const element = picture && findImage(picture)
+      const sheet = element?.closest(".preview-sheet")
+      if (!editor || !element || !sheet) {
+        return
+      }
+      event.preventDefault()
+      const handle = event.currentTarget as HTMLElement
+      handle.setPointerCapture(event.pointerId)
+      const { width } = element.getBoundingClientRect()
+      const percents = editor.getAttributes("image").width as number | null
+      const full = percents
+        ? width / (percents / 100)
+        : sheet.getBoundingClientRect().width * TEXT_PART
+      let current = width
+      const onMove = (move: PointerEvent) => {
+        const moved = move.clientX - event.clientX
+        current = Math.max(
+          full * 0.05,
+          Math.min(full, width + (side === "left" ? -moved : moved)),
+        )
+        setResizing(current)
+      }
+      const onUp = () => {
+        handle.removeEventListener("pointermove", onMove)
+        handle.removeEventListener("pointerup", onUp)
+        handle.removeEventListener("pointercancel", onUp)
+        setResizing(undefined)
+        if (Math.abs(current - width) > 1) {
+          editor
+            .chain()
+            .focus()
+            .updateAttributes("image", {
+              width: Math.round((current / full) * 100),
+            })
+            .run()
+        }
+      }
+      handle.addEventListener("pointermove", onMove)
+      handle.addEventListener("pointerup", onUp)
+      handle.addEventListener("pointercancel", onUp)
+    }
+
+    const { caret, image } = drawing
     return (
       <>
         {drawing.selection.map((rect, i) => (
@@ -937,7 +1084,30 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
             style={rect}
           />
         ))}
-        {caret && focused && drawing.selection.length === 0 && (
+        {image && (
+          <div
+            className="page-image"
+            style={{
+              ...image,
+              // It stays on the right, where the lines start.
+              ...(resizing !== undefined && {
+                left: image.left + image.width - resizing,
+                width: resizing,
+                height: (image.height * resizing) / image.width,
+              }),
+            }}
+          >
+            {(["left", "right"] as const).map((side) => (
+              <div
+                key={side}
+                className="page-image-handle"
+                data-side={side}
+                onPointerDown={(e) => resize(e, side)}
+              />
+            ))}
+          </div>
+        )}
+        {caret && !image && focused && drawing.selection.length === 0 && (
           // A new element restarts the blinking whenever the caret moves.
           <div
             key={`${caret.left},${caret.top}`}
@@ -964,6 +1134,12 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
               dir="rtl"
               onFocus={() => setFocused(true)}
               onBlur={() => setFocused(false)}
+              onPaste={(e) => {
+                if (getImageFiles(e.clipboardData).length > 0) {
+                  e.preventDefault()
+                  showFailureMessage(NO_IMAGES)
+                }
+              }}
               onInput={(e) => {
                 // The title is a single line.
                 if (field.kind === "title") {
