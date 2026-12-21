@@ -225,6 +225,8 @@ export interface TemplateParameter {
   lines?: number
   isTypst?: boolean
   isImage?: boolean
+  // Read by the template and not shown, like a number or a color.
+  isData?: boolean
   defaultContent?: JSONContent
   tutorial?: React.ReactNode
   variadic?: boolean
@@ -487,11 +489,23 @@ const runWordQuery = async (document: OCDocument) => {
 const compileWith = <T,>(
   document: OCDocument,
   compile: (compiler: TypstClient) => Promise<T>,
+  // Compiled instead when the document can't be.
+  fallback = document,
 ) =>
   window.typstCompiler?.exclusive(async () => {
-    try {
+    const run = async (document: OCDocument) => {
       const prepared = await prepareDocument(document)
       return prepared && (await compile(prepared.compiler))
+    }
+    if (fallback !== document) {
+      try {
+        return await run(document)
+      } catch (e) {
+        console.warn("Failed to show the empty fields", e)
+      }
+    }
+    try {
+      return await run(fallback)
     } catch (e) {
       showCompilationFailure(e)
     }
@@ -500,5 +514,10 @@ const compileWith = <T,>(
 export const compilePdf = (document: OCDocument) =>
   compileWith(document, (compiler) => compiler.compilePdf("/main.typ"))
 
-export const renderPreview = (document: OCDocument) =>
-  compileWith(document, (compiler) => compiler.renderPreview("/main.typ"))
+/** @param original the document without the texts that only the preview has */
+export const renderPreview = (document: OCDocument, original = document) =>
+  compileWith(
+    document,
+    (compiler) => compiler.renderPreview("/main.typ"),
+    original,
+  )

@@ -65,14 +65,6 @@ export const getRunTexts = (page: PreviewPage) => {
   return texts
 }
 
-/** The same as getRunTexts, the slow way, to check it. */
-export const parseRunTexts = (page: PreviewPage) =>
-  [
-    ...new DOMParser()
-      .parseFromString(`<svg>${page.svg}</svg>`, "text/html")
-      .querySelectorAll(".typst-text"),
-  ].map((run) => run.querySelector(".tsel")?.textContent ?? "")
-
 /** All the letters of all the pages, without spaces. */
 export interface PageStream {
   text: string
@@ -171,6 +163,7 @@ export const letterOffsets = (text: string) => {
 const RESYNC_AHEAD = 400
 const RESYNC_LENGTH = 6
 const START_LENGTH = 5
+const MAX_START_DISTANCE = 40
 
 /**
  * Finds every letter of a field on the pages. The template may add its own
@@ -194,22 +187,43 @@ export const alignField = (
     return map
   }
 
-  // The start that is closest to where the field was before. Short parts are
-  // looked for, since the template may put numbers between the paragraphs.
-  let start = -1
-  const length = Math.min(START_LENGTH, letters.length)
-  for (
-    let offset = 0;
-    offset + length <= letters.length && start === -1;
-    offset++
-  ) {
-    const part = letters.slice(offset, offset + length)
+  // The start that is closest to where the field was before. Only a part of a
+  // paragraph is looked for, since the template may put numbers between them.
+  const getPart = (offset: number) => {
+    let end = offset + 1
+    while (
+      end < letters.length &&
+      end - offset < START_LENGTH &&
+      !paragraphEnds.has(end - 1)
+    ) {
+      end++
+    }
+    return letters.slice(offset, end)
+  }
+  const findClosest = (offset: number) => {
+    const part = getPart(offset)
+    let closest = -1
     for (let i = text.indexOf(part); i !== -1; i = text.indexOf(part, i + 1)) {
       if (
-        start === -1 ||
-        Math.abs(i - offset - near) < Math.abs(start - near)
+        closest === -1 ||
+        Math.abs(i - offset - near) < Math.abs(closest - near)
       ) {
-        start = i - offset
+        closest = i - offset
+      }
+    }
+    return closest
+  }
+  let start = findClosest(0)
+  // A short part may be anywhere, so if it isn't where it should be, a longer
+  // one tells better.
+  if (start === -1 || Math.abs(start - near) > MAX_START_DISTANCE) {
+    for (let offset = 0; offset < letters.length; offset++) {
+      if (getPart(offset).length === START_LENGTH) {
+        const found = findClosest(offset)
+        if (found !== -1) {
+          start = found
+          break
+        }
       }
     }
   }
@@ -261,23 +275,40 @@ export interface Box {
 const HEBREW = /[\u0590-\u05ff]/
 
 /** The place of a letter on the screen, from the shapes of the page. */
+// Letters without a shape of their own, like the ones that change the direction.
+const SHAPELESS = /[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/
+const ALL_SHAPELESS = new RegExp(SHAPELESS, "g")
+export const isShapeless = (c: string) => SHAPELESS.test(c)
+
+/** The shape of a letter, or undefined when the shapes aren't known. */
+export const getGlyph = (run: Element, index: number) => {
+  const text = run.querySelector(".tsel")?.textContent ?? ""
+  const length = text.replace(ALL_SHAPELESS, "").length
+  const before = text.slice(0, index).replace(ALL_SHAPELESS, "").length
+  const glyphs = run.querySelectorAll<SVGUseElement>(":scope > use")
+  if (length === 0 || glyphs.length !== length || before >= length) {
+    return undefined
+  }
+  // The shapes are in the order they're drawn, from left to right.
+  return { glyphs, glyph: HEBREW.test(text) ? length - 1 - before : before }
+}
+
 export const getCharBox = (run: Element, index: number): Box => {
   const text = run.querySelector(".tsel")?.textContent ?? ""
   const rtl = HEBREW.test(text)
   const line = (
     run.querySelector("foreignObject") ?? run
   ).getBoundingClientRect()
-  const glyphs = run.querySelectorAll(":scope > use")
   const matrix = (run as SVGGraphicsElement).getScreenCTM()
+  const shape = getGlyph(run, index)
 
   let left: number
   let right: number
-  if (matrix && glyphs.length === text.length && text.length > 0) {
-    // The shapes are in the order they're drawn, from left to right.
-    const glyph = rtl ? text.length - 1 - index : index
+  if (matrix && shape) {
+    const { glyphs, glyph } = shape
     const x = (i: number) =>
       i < glyphs.length
-        ? (glyphs[i] as SVGUseElement).x.baseVal.value
+        ? glyphs[i].x.baseVal.value
         : Number(run.querySelector("foreignObject")?.getAttribute("width")) * 16
     const a = matrix.a * x(glyph) + matrix.e
     const b = matrix.a * x(glyph + 1) + matrix.e
@@ -293,7 +324,7 @@ export const getCharBox = (run: Element, index: number): Box => {
   return { left, right, top: line.top, bottom: line.bottom, rtl }
 }
 
-/** The edge that a letter starts at, in the direction of its text. */
+/** Where a letter starts when it's read, which is on its right in Hebrew. */
 export const leadingEdge = (box: Box) => (box.rtl ? box.right : box.left)
 export const trailingEdge = (box: Box) => (box.rtl ? box.left : box.right)
 

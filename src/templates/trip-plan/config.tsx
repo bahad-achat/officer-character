@@ -8,24 +8,24 @@ export const config: TemplateInfo = {
     group: "בה״די",
     color: "#FAD201",
     parameters: [
-      { name: "map-width", label: "רוחב מפה בפיקסלים" },
-      { name: "map-height", label: "אורך מפה בפיקסלים" },
-      { name: "map-center", label: "נ״צ מרכז המפה" },
-      { name: "map-zoom", label: "זום למפה" },
+      { name: "map-width", label: "רוחב מפה בפיקסלים", isData: true },
+      { name: "map-height", label: "אורך מפה בפיקסלים", isData: true },
+      { name: "map-center", label: "נ״צ מרכז המפה", isData: true },
+      { name: "map-zoom", label: "זום למפה", isData: true },
       {
         name: "sections",
         label: "מקטע",
         variadic: true,
         children: [
           { name: "description", label: "תיאור", isTypst: true },
-          { name: "color", label: "צבע" },
+          { name: "color", label: "צבע", isData: true },
           {
             name: "points",
             label: "נקודה",
             variadic: true,
             children: [
               { name: "name", label: "שם" },
-              { name: "coordinates", label: "נ״צ" },
+              { name: "coordinates", label: "נ״צ", isData: true },
               { name: "description", label: "תיאור", isTypst: true },
             ],
           },

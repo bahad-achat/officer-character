@@ -10,7 +10,8 @@ import {
   useRef,
   useState,
 } from "react"
-import { editorExtensions } from "../editorExtensions"
+import { editorExtensions, OutsideHistory } from "../editorExtensions"
+import { PageChange, TextSelectionRange } from "../pageHistory"
 import {
   alignField,
   Box,
@@ -32,25 +33,50 @@ export type PointerMode = "set" | "extend" | "word" | "paragraph"
 export interface PageTextEditorHandle {
   /** Puts the caret before or after a letter of the stream. */
   pointer: (letter: number, after: boolean, mode: PointerMode) => void
+  isSelected: (letter: number) => boolean
+  /** Shows an older or a newer text, without reporting it as a change. */
+  restore: (value: string, selection: TextSelectionRange) => void
 }
+
+/** Where the caret starts: on a letter, or in a place in the text. */
+export type EditingStart = { near: number } & (
+  | { letter: number; after: boolean }
+  | { at: "start" | "end" }
+  | { selection: TextSelectionRange }
+)
+
+export type LeaveDirection = "up" | "down" | "next" | "previous"
 
 interface Props {
   field: PageField
   rich: boolean
   value: string
   defaultContent?: JSONContent
-  onChange: (value: string) => void
+  onChange: (value: string, change: Omit<PageChange, "key">) => void
+  history: OutsideHistory
+  // Where the gray text of an empty field is.
+  emptyPlace?: number
+  // Where the paragraph of the caret is, when it has no text.
+  caretLine?: { page: number; run: number }
+  onEmptyLine: (index: number | undefined) => void
   stream: PageStream
   // Whether the pages show the latest text of the document.
   fresh: boolean
   container: RefObject<HTMLDivElement>
   scroller: RefObject<HTMLElement>
-  start: { letter: number; after: boolean; near: number } | "end"
+  start: EditingStart
   // Changes when pages are drawn, or change their size.
   layoutVersion: number
   onEditor: (editor: Editor | null) => void
   // The field can't be found on the page, so it's edited elsewhere.
   onUnmapped: () => void
+  // Moves to another field, unless there is none in that direction.
+  onLeave: (
+    direction: LeaveDirection,
+    from: { x: number; top: number; bottom: number } | undefined,
+    // Whether to stop also at fields that are still empty.
+    withEmpty: boolean,
+  ) => boolean
   onClose: () => void
 }
 
@@ -59,7 +85,6 @@ interface Layout {
   text: string
   offsets: number[]
   map: Int32Array
-  // The letter of every place in the stream.
   // The letters that are on the page, by their place in the stream.
   places: Int32Array
   letters: Int32Array
@@ -115,6 +140,50 @@ const getLines = (
   return lines.sort((a, b) => a.page - b.page || a.top - b.top)
 }
 
+const readSelection = ({ state }: Editor): TextSelectionRange => [
+  posToOffset(state.doc, state.selection.anchor),
+  posToOffset(state.doc, state.selection.head),
+]
+
+/** The number of the paragraph with the caret, when it has no text. */
+const findEmptyLine = ({ state }: Editor) => {
+  const { empty, $head } = state.selection
+  const { parent } = $head
+  if (
+    !empty ||
+    !parent.isTextblock ||
+    parent.textContent.trim() !== "" ||
+    parent.childCount > (parent.firstChild?.isText ? 1 : 0)
+  ) {
+    return undefined
+  }
+  const start = $head.before()
+  let index = 0
+  state.doc.nodesBetween(0, start, (node) => {
+    if (node.isTextblock) {
+      index++
+      return false
+    }
+    return true
+  })
+  return index
+}
+
+const isKey = (event: KeyboardEvent, letter: string, hebrew: string) =>
+  (event.ctrlKey || event.metaKey) &&
+  !event.altKey &&
+  [letter, hebrew].includes(event.key.toLowerCase())
+
+/** Undo and redo, also when the keyboard is in Hebrew. */
+export const getHistoryKey = (event: KeyboardEvent) =>
+  isKey(event, "z", "ז")
+    ? event.shiftKey
+      ? "redo"
+      : "undo"
+    : isKey(event, "y", "ט")
+      ? "redo"
+      : undefined
+
 /** The letter of the field at a place in the stream, if it's there. */
 const letterAt = ({ places, letters }: Layout, place: number) => {
   let low = 0
@@ -141,6 +210,10 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
       value,
       defaultContent,
       onChange,
+      history,
+      emptyPlace,
+      caretLine,
+      onEmptyLine,
       stream,
       fresh,
       container,
@@ -149,6 +222,7 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
       layoutVersion,
       onEditor,
       onUnmapped,
+      onLeave,
       onClose,
     },
     ref,
@@ -156,6 +230,13 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
     const textarea = useRef<HTMLTextAreaElement>(null)
     const latestOnChange = useRef(onChange)
     latestOnChange.current = onChange
+    const latestOnEmptyLine = useRef(onEmptyLine)
+    latestOnEmptyLine.current = onEmptyLine
+    const latestHistory = useRef(history)
+    latestHistory.current = history
+    // The selection from before the last change, to go back to it.
+    const lastSelection = useRef<TextSelectionRange>([0, 0])
+    const selectionBefore = useRef<TextSelectionRange>([0, 0])
     // The text that this editor has, to notice changes made elsewhere.
     const ownValue = useRef(value)
     // Every change of the text or of the selection draws it again.
@@ -170,7 +251,29 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
     )
     // The editor keeps the handler that it was created with.
     const keyHandler = useRef<(event: KeyboardEvent) => boolean>(() => false)
-    const extensions = useMemo(() => editorExtensions(), [])
+    const extensions = useMemo(
+      () =>
+        editorExtensions(undefined, {
+          undo: () => latestHistory.current.undo(),
+          redo: () => latestHistory.current.redo(),
+          canUndo: () => latestHistory.current.canUndo(),
+          canRedo: () => latestHistory.current.canRedo(),
+        }),
+      [],
+    )
+    const report = (newValue: string, growth: number, composing: boolean) => {
+      const before = ownValue.current
+      ownValue.current = newValue
+      latestOnChange.current(newValue, {
+        before,
+        after: newValue,
+        selectionBefore: selectionBefore.current,
+        selectionAfter: getSelection(),
+        growth,
+        composing,
+        time: performance.now(),
+      })
+    }
     const editor = useEditor(
       rich
         ? {
@@ -183,10 +286,19 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
               handleScrollToSelection: () => true,
               handleKeyDown: (_, event) => keyHandler.current(event),
             },
-            onUpdate: ({ editor }) => {
-              const newValue = JSON.stringify(editor.getJSON())
-              ownValue.current = newValue
-              latestOnChange.current(newValue)
+            onTransaction: ({ editor, transaction }) => {
+              if (transaction.docChanged) {
+                selectionBefore.current = lastSelection.current
+              }
+              lastSelection.current = readSelection(editor)
+              latestOnEmptyLine.current(findEmptyLine(editor))
+            },
+            onUpdate: ({ editor, transaction }) => {
+              report(
+                JSON.stringify(editor.getJSON()),
+                editor.state.doc.content.size - transaction.before.content.size,
+                editor.view.composing,
+              )
               scrollToCaret.current = true
               changed()
             },
@@ -210,14 +322,9 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
           : ""
         : (textarea.current?.value ?? value)
 
-    const getSelection = (): [number, number] => {
+    const getSelection = (): TextSelectionRange => {
       if (rich) {
-        if (!editor) {
-          return [0, 0]
-        }
-        const { anchor, head } = editor.state.selection
-        const doc = editor.state.doc
-        return [posToOffset(doc, anchor), posToOffset(doc, head)]
+        return editor ? readSelection(editor) : [0, 0]
       }
       const t = textarea.current
       if (!t) {
@@ -250,10 +357,41 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
       changed()
     }
 
+    const show = (newValue: string) => {
+      ownValue.current = newValue
+      if (rich && editor) {
+        editor.commands.setContent(
+          parseContent(newValue, defaultContent),
+          false,
+        )
+      } else if (textarea.current) {
+        textarea.current.value = newValue
+        textLength.current = newValue.length
+      }
+      changed()
+    }
+
+    // The menus of the browser and of phones have an undo of their own.
+    const textLength = useRef(value.length)
+    useEffect(() => {
+      const element = rich ? editor?.view.dom : textarea.current
+      const onBeforeInput = (e: Event) => {
+        const { inputType } = e as InputEvent
+        if (inputType === "historyUndo" || inputType === "historyRedo") {
+          e.preventDefault()
+          latestHistory.current[inputType === "historyUndo" ? "undo" : "redo"]()
+        } else if (!rich) {
+          selectionBefore.current = getSelection()
+        }
+      }
+      element?.addEventListener("beforeinput", onBeforeInput)
+      return () => element?.removeEventListener("beforeinput", onBeforeInput)
+    }, [])
+
     // ---- Where the text is on the pages
 
     const layout = useRef<Layout>()
-    const near = useRef(start === "end" ? 0 : start.near)
+    const near = useRef(start.near)
     const runCache = useRef(new Map<number, Element[]>())
 
     const getRuns = (page: number) => {
@@ -273,13 +411,15 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
 
     const boxCache = useRef(new Map<number, Box>())
     const getBox = (letter: number) => {
-      const current = layout.current
-      const place = current?.map[letter] ?? -1
-      if (!current || place === -1) {
-        return undefined
-      }
+      const place = layout.current?.map[letter] ?? -1
+      return place === -1 ? undefined : getPlaceBox(place)
+    }
+    const getPlaceBox = (place: number) => {
       let box = boxCache.current.get(place)
       if (!box) {
+        if (place >= stream.text.length) {
+          return undefined
+        }
         const where = locate(stream, place)
         const run = getRuns(where.page)?.[where.run]
         if (!run) {
@@ -347,10 +487,12 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
       const first = map.find((place) => place !== -1)
       if (first !== undefined) {
         near.current = first
+      } else if (letters.length === 0 && emptyPlace !== undefined) {
+        near.current = emptyPlace
       }
       layout.current = { text, offsets, map, places, letters: mapped }
       changed()
-    }, [stream, fresh])
+    }, [stream, fresh, emptyPlace])
 
     // ---- The caret and the selection
 
@@ -360,11 +502,41 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
         return undefined
       }
       const { text, offsets } = current
-      // The letter after the caret, in the same paragraph.
+      if (offsets.length === 0) {
+        const box =
+          emptyPlace === undefined ? undefined : getPlaceBox(emptyPlace)
+        return box && { x: leadingEdge(box), box }
+      }
+      // The page has a place for the line of the caret, even with no letters.
+      const inEmptyLine =
+        (offset === 0 || text[offset - 1] === "\n") &&
+        (offset === text.length || text[offset] === "\n")
+      if (caretLine && inEmptyLine && offset === getSelection()[1]) {
+        const run = getRuns(caretLine.page)?.[caretLine.run]
+        if (!run) {
+          return undefined
+        }
+        const { left, right, top, bottom } = (
+          run.querySelector("foreignObject") ?? run
+        ).getBoundingClientRect()
+        // The number of a list may be in the same run.
+        const box = { left, right: left, top, bottom, rtl: true }
+        return { x: right, box }
+      }
       // A letter that is on a page that isn't drawn has no box, and then
       // the caret is off the screen anyway.
       const hidden = (letter: number) => current.map[letter] !== -1
-      let next = offsets.findIndex((place) => place >= offset)
+      const next = offsets.findIndex((place) => place >= offset)
+      // At the end of a word the caret stays next to it, and doesn't jump to
+      // the next word, which may be in the next line.
+      const last = next === -1 ? offsets.length - 1 : next - 1
+      if (offsets[last] === offset - 1 && offsets[next] !== offset) {
+        const box = getBox(last)
+        if (box) {
+          return { x: trailingEdge(box), box }
+        }
+      }
+      // The letter after the caret, in the same paragraph.
       if (next !== -1 && !text.slice(offset, offsets[next]).includes("\n")) {
         const box = getBox(next)
         if (box) {
@@ -375,8 +547,7 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
         }
       }
       // Otherwise the letter before it.
-      const previous = next === -1 ? offsets.length - 1 : next - 1
-      for (let letter = previous; letter >= 0; letter--) {
+      for (let letter = last; letter >= 0; letter--) {
         const box = getBox(letter)
         if (!box) {
           if (hidden(letter)) {
@@ -401,7 +572,8 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
             (place) => place > text.lastIndexOf("\n", offsets[letter]),
           ),
         )
-        const shift = lines * height * 1.6
+        // Close to where it will be, until the page is drawn with this line.
+        const shift = lines * height * 2.4
         return {
           x: lineStart ? leadingEdge(lineStart) : leadingEdge(box),
           box: { ...box, top: box.top + shift, bottom: box.bottom + shift },
@@ -473,73 +645,176 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
         } else if (caret.box.bottom > bounds.bottom - margin) {
           view.scrollTop += caret.box.bottom - bounds.bottom + margin
         }
+        // A page that is wider than the screen also moves sideways.
+        const side = 6
+        if (caret.x < bounds.left + side) {
+          view.scrollLeft -= bounds.left + side - caret.x
+        } else if (caret.x > bounds.right - side) {
+          view.scrollLeft += caret.x - bounds.right + side
+        }
       }
-    }, [version, layoutVersion])
+    }, [version, layoutVersion, caretLine])
 
     // ---- Moving between lines, like on the page
+
+    // Going through a short line keeps the place in the longer ones.
+    const goalX = useRef<number>()
 
     const handleKey = (event: KeyboardEvent): boolean => {
       if (event.key === "Escape") {
         onClose()
         return true
       }
+      const historyKey = getHistoryKey(event)
+      if (historyKey) {
+        history[historyKey]()
+        return true
+      }
       const vertical = event.key === "ArrowUp" || event.key === "ArrowDown"
+      if (!vertical && !["Shift", "Control", "Meta"].includes(event.key)) {
+        goalX.current = undefined
+      }
+      const { shiftKey } = event
+      const control = event.ctrlKey || event.metaKey || event.altKey
+
+      if (event.key === "Tab" && !control) {
+        if (rich && editor?.isActive("listItem")) {
+          if (shiftKey) {
+            editor.commands.liftListItem("listItem")
+          } else {
+            editor.commands.sinkListItem("listItem")
+          }
+        } else if (rich && editor?.isActive("table")) {
+          if (shiftKey) {
+            editor.commands.goToPreviousCell()
+          } else if (!editor.commands.goToNextCell()) {
+            editor.chain().addRowAfter().goToNextCell().run()
+          }
+        } else {
+          onLeave(shiftKey ? "previous" : "next", undefined, true)
+        }
+        return true
+      }
+
+      if (event.key === "PageUp" || event.key === "PageDown") {
+        const view = scroller.current
+        view?.scrollBy({
+          top: view.clientHeight * (event.key === "PageUp" ? -0.85 : 0.85),
+        })
+        return true
+      }
+
+      const [anchor, head] = getSelection()
+      const sideways = event.key === "ArrowLeft" || event.key === "ArrowRight"
+      if (sideways && !shiftKey && !control && anchor === head) {
+        const forward = event.key === "ArrowLeft"
+        return (
+          head === (forward ? getText().length : 0) &&
+          onLeave(forward ? "next" : "previous", undefined, false)
+        )
+      }
+
       const edge =
         (event.key === "Home" || event.key === "End") &&
         !event.ctrlKey &&
         !event.metaKey
       const current = layout.current
-      if (!(vertical || edge) || !current) {
+      if (!((vertical && !control) || edge) || !current) {
         return false
       }
-      const [anchor, head] = getSelection()
       const caret = caretBox(head)
       const lines = getLines(current, stream, getBox)
-      if (!caret || lines.length === 0) {
+      if (!caret) {
         return false
       }
+      const x = vertical ? (goalX.current ??= caret.x) : caret.x
+      const leave = () =>
+        !shiftKey &&
+        onLeave(
+          event.key === "ArrowUp" ? "up" : "down",
+          { x, top: caret.box.top, bottom: caret.box.bottom },
+          true,
+        )
+      const text = getText()
+      // Paragraphs without text are only in the text, so they're added to the
+      // lines of the page, each one after the line that it follows.
+      const rows: {
+        letters?: number[]
+        empty?: number
+        bottom: number
+        top: number
+      }[] = [...lines]
+      let paragraph = 0
+      for (const part of text.split("\n")) {
+        if (part.trim() === "") {
+          const from = paragraph
+          let previous = -1
+          rows.forEach((row, i) => {
+            if (
+              row.empty !== undefined
+                ? row.empty < from
+                : row.letters!.some((letter) => current.offsets[letter] < from)
+            ) {
+              previous = i
+            }
+          })
+          rows.splice(previous + 1, 0, { empty: from, top: 0, bottom: 0 })
+        }
+        paragraph += part.length + 1
+      }
       const middle = (caret.box.top + caret.box.bottom) / 2
-      let index = lines.findIndex(
-        (line) =>
-          middle >= line.top - 1 &&
-          middle <= line.bottom + 1 &&
-          line.letters.some((letter) => getBox(letter) !== undefined),
+      let index = rows.findIndex(
+        ({ empty }) =>
+          empty !== undefined &&
+          head >= empty &&
+          text.slice(empty, head).trim() === "" &&
+          !text.slice(empty, head).includes("\n"),
       )
       if (index === -1) {
-        index = 0
+        index = rows.findIndex(
+          ({ empty, top, bottom }) =>
+            empty === undefined && middle >= top - 1 && middle <= bottom + 1,
+        )
+      }
+      if (index === -1) {
+        return false
       }
       let offset: number
       if (edge) {
-        const letters = lines[index].letters
+        const { letters, empty } = rows[index]
         offset =
-          event.key === "Home"
-            ? current.offsets[Math.min(...letters)]
-            : current.offsets[Math.max(...letters)] + 1
+          empty ??
+          (event.key === "Home"
+            ? current.offsets[Math.min(...letters!)]
+            : current.offsets[Math.max(...letters!)] + 1)
       } else {
-        const target = index + (event.key === "ArrowUp" ? -1 : 1)
-        if (target < 0) {
-          offset = 0
-        } else if (target >= lines.length) {
-          offset = getText().length
+        const target = rows[index + (event.key === "ArrowUp" ? -1 : 1)]
+        if (!target) {
+          if (leave()) {
+            return true
+          }
+          offset = event.key === "ArrowUp" ? 0 : text.length
+        } else if (target.empty !== undefined) {
+          offset = target.empty
         } else {
           // The place in the other line that is closest to the caret.
           let best = Infinity
           offset = head
-          for (const letter of lines[target].letters) {
+          for (const letter of target.letters!) {
             const box = getBox(letter)!
-            for (const [x, after] of [
+            for (const [edgeX, after] of [
               [leadingEdge(box), 0],
               [trailingEdge(box), 1],
             ] as const) {
-              if (Math.abs(x - caret.x) < best) {
-                best = Math.abs(x - caret.x)
+              if (Math.abs(edgeX - x) < best) {
+                best = Math.abs(edgeX - x)
                 offset = current.offsets[letter] + after
               }
             }
           }
         }
       }
-      select(event.shiftKey ? anchor : offset, offset)
+      select(shiftKey ? anchor : offset, offset)
       return true
     }
 
@@ -548,8 +823,28 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
     // ---- Pointing on the page
 
     useImperativeHandle(ref, () => ({
+      isSelected: (place) => {
+        const letter = layout.current && letterAt(layout.current, place)
+        if (!layout.current || letter === undefined) {
+          return false
+        }
+        const offset = layout.current.offsets[letter]
+        const [anchor, head] = getSelection()
+        return (
+          offset >= Math.min(anchor, head) && offset < Math.max(anchor, head)
+        )
+      },
+      restore: (newValue, [anchor, head]) => {
+        show(newValue)
+        select(anchor, head)
+      },
       pointer: (place, after, mode) => {
+        goalX.current = undefined
         const current = layout.current
+        if (current?.offsets.length === 0) {
+          select(0, 0)
+          return
+        }
         const letter = current && letterAt(current, place)
         if (!current || letter === undefined) {
           return
@@ -575,45 +870,57 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
       },
     }))
 
-    // The first place of the caret, once the field was found on the page.
+    // Typing may continue right away, before the page is drawn again.
     const started = useRef(false)
     useEffect(() => {
-      if (started.current || !layout.current) {
+      if (!("letter" in start)) {
+        started.current = true
+        const end = getText().length
+        const [anchor, head] =
+          "selection" in start
+            ? start.selection
+            : start.at === "end"
+              ? [end, end]
+              : [0, 0]
+        select(Math.min(anchor, end), Math.min(head, end))
+      }
+    }, [])
+
+    // The first place of the caret, once the field was found on the page.
+    useEffect(() => {
+      if (started.current || !layout.current || !("letter" in start)) {
         return
       }
       started.current = true
-      if (start === "end") {
-        const end = getText().length
-        select(end, end)
-      } else {
-        const letter = letterAt(layout.current, start.letter)
-        const offset =
-          letter === undefined
-            ? getText().length
-            : layout.current.offsets[letter] + (start.after ? 1 : 0)
-        select(offset, offset)
-      }
+      const letter = letterAt(layout.current, start.letter)
+      const offset =
+        letter === undefined
+          ? getText().length
+          : layout.current.offsets[letter] + (start.after ? 1 : 0)
+      select(offset, offset)
     }, [version])
 
     // The field changed elsewhere, like in another tab, so the editor shows
     // that, and never writes over it with older text.
     useLayoutEffect(() => {
-      if (value === ownValue.current) {
-        return
+      if (value !== ownValue.current) {
+        const [anchor, head] = getSelection()
+        const hadFocus = focused
+        show(value)
+        const end = getText().length
+        if (hadFocus) {
+          select(Math.min(anchor, end), Math.min(head, end))
+        }
       }
-      ownValue.current = value
-      if (rich && editor) {
-        editor.commands.setContent(parseContent(value, defaultContent), false)
-      } else if (textarea.current) {
-        textarea.current.value = value
-      }
-      changed()
     }, [value])
 
     useEffect(() => {
       if (rich) {
         onEditor(editor)
-        return () => onEditor(null)
+        return () => {
+          onEditor(null)
+          latestOnEmptyLine.current(undefined)
+        }
       }
     }, [editor])
 
@@ -658,8 +965,13 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
                   t.value = t.value.replace(/\n/g, " ")
                   t.setSelectionRange(caretAt, caretAt)
                 }
-                ownValue.current = e.currentTarget.value
-                latestOnChange.current(e.currentTarget.value)
+                const { length } = e.currentTarget.value
+                report(
+                  e.currentTarget.value,
+                  length - textLength.current,
+                  (e.nativeEvent as InputEvent).isComposing,
+                )
+                textLength.current = length
                 scrollToCaret.current = true
                 changed()
               }}

@@ -9,9 +9,11 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react"
+import { flushSync } from "react-dom"
 import { useLocalStorage } from "../hooks"
 import { OCDocument } from "../models"
 import {
@@ -21,12 +23,35 @@ import {
   PageField,
   withoutSpaces,
 } from "../pageFields"
-import { buildStream, getCharBox, getRunTexts } from "../pageText"
+import { PageHistory } from "../pageHistory"
+import {
+  alignField,
+  buildStream,
+  getCharBox,
+  getGlyph,
+  getRunTexts,
+  isShapeless,
+  locate as locatePlace,
+} from "../pageText"
+import {
+  EmptyLine,
+  fillPlaceholders,
+  findCaretLine,
+  findPlaceholders,
+  isFieldEmpty,
+  isTyped,
+  Placeholder,
+} from "../placeholders"
 import { renderPreview, TemplateParameter, typstReady } from "../typst"
 import type { Preview as PreviewContent, PreviewPage } from "../typstClient"
 import Icon from "./Icon"
 import PageEditor, { PageEditing } from "./PageEditor"
-import PageTextEditor, { PageTextEditorHandle } from "./PageTextEditor"
+import PageTextEditor, {
+  EditingStart,
+  getHistoryKey,
+  LeaveDirection,
+  PageTextEditorHandle,
+} from "./PageTextEditor"
 import { EditorRibbon } from "./TypstEditor"
 
 const PREVIEW_DELAY_MS = 350
@@ -34,17 +59,33 @@ const FAST_RENDER_MS = 120
 // How far from the screen a page is drawn, so that scrolling never shows blanks.
 const DRAW_AHEAD = "1000px"
 
+/** A part of a field that is in one line, with the places of its letters. */
+interface FieldRun {
+  field: PageField
+  near: number
+  empty: boolean
+  page: number
+  run: number
+  letters: number[]
+}
+
 type RenderedPreview = PreviewContent & { source: OCDocument }
 
 /**
+ * @param document what to draw, which may have texts in its empty fields
+ * @param original the document itself, which is drawn if the other one can't be
  * @param immediate whether to draw every change at once, while the page is
  * being edited, instead of waiting for a pause in the typing
  */
-const usePreview = (document: OCDocument, immediate: boolean) => {
+const usePreview = (
+  document: OCDocument,
+  original: OCDocument,
+  immediate: boolean,
+) => {
   const [preview, setPreview] = useState<RenderedPreview>()
   const [updating, setUpdating] = useState(false)
-  const latest = useRef(document)
-  latest.current = document
+  const latest = useRef({ document, original })
+  latest.current = { document, original }
   const running = useRef(false)
   const mounted = useRef(true)
   // Short documents are drawn at once, and long ones after a pause in typing.
@@ -68,10 +109,10 @@ const usePreview = (document: OCDocument, immediate: boolean) => {
         await typstReady
         let rendered
         // The document may change while it is being rendered.
-        while (mounted.current && rendered !== latest.current) {
-          rendered = latest.current
+        while (mounted.current && rendered !== latest.current.document) {
+          rendered = latest.current.document
           const started = performance.now()
-          const result = await renderPreview(rendered)
+          const result = await renderPreview(rendered, latest.current.original)
           lastDuration.current = performance.now() - started
           if (result && mounted.current) {
             setPreview({ ...result, source: rendered })
@@ -263,7 +304,7 @@ const getRunStarts = (page: PreviewPage) => {
 }
 
 /** The letter of a page under the pointer, or the closest one in its line. */
-const hitTest = (sheet: Element, x: number, y: number, anyLine = false) => {
+const hitTest = (sheet: Element, x: number, y: number) => {
   const runs = [...sheet.querySelectorAll(".preview-page .typst-text")]
   // The run is found from where its letters are drawn, not from what the
   // browser says is under the pointer: Safari answers with the wrong cell of
@@ -272,11 +313,9 @@ const hitTest = (sheet: Element, x: number, y: number, anyLine = false) => {
     x < left ? left - x : x > right ? x - right : 0
   let run: Element | undefined
   let best = Infinity
+  let distanceAbove = 0
   for (const candidate of runs) {
     const rect = candidate.getBoundingClientRect()
-    if (!anyLine && (y < rect.top - 2 || y > rect.bottom + 2)) {
-      continue
-    }
     const above =
       y < rect.top ? rect.top - y : y > rect.bottom ? y - rect.bottom : 0
     let across = distanceTo(rect.left, rect.right)
@@ -291,16 +330,31 @@ const hitTest = (sheet: Element, x: number, y: number, anyLine = false) => {
     const distance = above * 1000 + across
     if (distance < best) {
       best = distance
+      distanceAbove = above
       run = candidate
     }
   }
   if (!run) {
     return
   }
+  const { height } = run.getBoundingClientRect()
+  return {
+    run: runs.indexOf(run),
+    ...hitRun(run, x),
+    // How far the line is, in heights of a line.
+    distance: distanceAbove / Math.max(height, 1),
+  }
+}
+
+/** The letter of a run that is the closest to a place in its line. */
+const hitRun = (run: Element, x: number) => {
   const text = run.querySelector(".tsel")?.textContent ?? ""
-  best = Infinity
-  let result: { char: number; after: boolean } | undefined
+  let best = Infinity
+  let result = { char: 0, after: false }
   for (let char = 0; char < text.length; char++) {
+    if (isShapeless(text[char])) {
+      continue
+    }
     const box = getCharBox(run, char)
     const distance =
       x < box.left ? box.left - x : x > box.right ? x - box.right : 0
@@ -310,7 +364,7 @@ const hitTest = (sheet: Element, x: number, y: number, anyLine = false) => {
       result = { char, after: box.rtl ? x < middle : x > middle }
     }
   }
-  return result && { run: runs.indexOf(run), ...result }
+  return result
 }
 
 const PageContent = memo(({ page }: { page: PreviewPage }) => (
@@ -328,10 +382,13 @@ const Page = memo(
     scroller,
     onPointerDown,
     onDrawn,
+    placeholders,
     children,
   }: {
     page: PreviewPage
     index: number
+    // The letters of the page that only show where an empty field is.
+    placeholders?: { run: number; char: number }[]
     scroller: RefObject<HTMLElement>
     onPointerDown: (page: number, event: ReactPointerEvent) => void
     onDrawn: () => void
@@ -348,6 +405,18 @@ const Page = memo(
       observer.observe(ref.current!)
       return () => observer.disconnect()
     }, [])
+
+    // Runs before the page is seen, so these texts are never shown in black.
+    useLayoutEffect(() => {
+      const runs = ref.current!.querySelectorAll(".typst-text")
+      ref
+        .current!.querySelectorAll(".page-empty")
+        .forEach((shape) => shape.classList.remove("page-empty"))
+      placeholders?.forEach(({ run, char }) => {
+        const shape = runs[run] && getGlyph(runs[run], char)
+        shape?.glyphs[shape.glyph].classList.add("page-empty")
+      })
+    }, [visible, page, placeholders])
 
     useEffect(onDrawn, [visible, page])
 
@@ -376,6 +445,9 @@ const SharedShapes = memo(({ shared }: { shared: string }) => (
   />
 ))
 
+// A click between lines means the closest one, and far from any it's nothing.
+const MAX_LINE_DISTANCE = 1.5
+
 const MIN_ZOOM = 20
 const MAX_ZOOM = 300
 
@@ -384,32 +456,90 @@ const CHOSEN_KINDS = ["to", "da", "date", "secretness"]
 
 const Preview = ({
   parameters,
+  pageOnly,
   scroller,
   ...editing
 }: {
   parameters: TemplateParameter[]
+  // Whether there is no form next to the page.
+  pageOnly: boolean
   scroller: RefObject<HTMLElement>
 } & Omit<PageEditing, "setActiveEditor">) => {
   const { document } = editing
   // A field that is typed on the page.
-  const [typing, setTyping] = useState<{
-    key: string
-    start: { letter: number; after: boolean; near: number }
-  }>()
+  const [typing, setTyping] = useState<{ key: string; start: EditingStart }>()
   // A field that is chosen from a list, or edited next to the page.
   const [edited, setEdited] = useState<{
     page?: number
     key: string
     region?: Region
   }>()
-  const { preview, updating } = usePreview(document, typing !== undefined)
   const fields = useMemo(
     () => getPageFields(document, parameters),
     [document, parameters],
   )
-  const emptyFields = fields.filter((field) => field.blocks.length === 0)
+  const emptyFields = fields.filter(isFieldEmpty)
+
+  // Next to the form, only the field that is typed in needs a place.
+  const [showEmpty, setShowEmpty] = useLocalStorage<boolean>({
+    key: "Show Empty Fields",
+    defaultValue: true,
+  })
+  const showAll = pageOnly && showEmpty
+  const typedEmptyKey = emptyFields.find(({ key }) => key === typing?.key)?.key
+  const [emptyLine, setEmptyLine] = useState<EmptyLine>()
+  // The pages may be a moment behind the text, so every document that is drawn
+  // keeps the list of its own placeholders.
+  const placeholdersOf = useRef(new WeakMap<OCDocument, Placeholder[]>())
+  const drawn = useMemo(() => {
+    const { document: drawn, placeholders } = fillPlaceholders(
+      document,
+      fields,
+      ({ key }) => showAll || key === typedEmptyKey,
+      emptyLine,
+    )
+    placeholdersOf.current.set(drawn, placeholders)
+    return drawn
+  }, [
+    document,
+    fields,
+    showAll,
+    showAll ? undefined : typedEmptyKey,
+    emptyLine,
+  ])
+
+  const { preview, updating } = usePreview(
+    drawn,
+    document,
+    typing !== undefined,
+  )
   const stream = useMemo(() => buildStream(preview?.pages ?? []), [preview])
-  const fresh = preview?.source === document
+  const fresh = preview?.source === drawn
+  const places = useMemo(
+    () =>
+      preview
+        ? findPlaceholders(
+            preview.pages,
+            stream,
+            placeholdersOf.current.get(preview.source) ?? [],
+          )
+        : [],
+    [preview],
+  )
+  const caretLine = useMemo(
+    () => (emptyLine && preview ? findCaretLine(preview.pages) : undefined),
+    [preview, emptyLine],
+  )
+  const pagePlaceholders = useMemo(() => {
+    const pages: { run: number; char: number }[][] = []
+    for (const { start, end } of places) {
+      for (let place = start; place < end; place++) {
+        const { page, run, char } = locatePlace(stream, place)
+        ;(pages[page] ??= []).push({ run, char })
+      }
+    }
+    return pages
+  }, [places])
   const [activeEditor, setActiveEditor] = useState<Editor | null>(null)
 
   const container = useRef<HTMLDivElement>(null)
@@ -429,8 +559,345 @@ const Preview = ({
   }, [])
 
   // The pointer handler doesn't change, so pages don't draw again.
-  const latest = useRef({ fields, stream, typing, pages: preview?.pages ?? [] })
-  latest.current = { fields, stream, typing, pages: preview?.pages ?? [] }
+  const state = {
+    fields,
+    stream,
+    typing,
+    places,
+    pages: preview?.pages ?? [],
+    editing,
+  }
+  const latest = useRef(state)
+  latest.current = state
+
+  // ---- Finding fields on the pages
+
+  /** The field of a letter of a page, and where the field starts. */
+  const fieldAt = (page: number, pageLetter: number) => {
+    const { fields, stream, places } = latest.current
+    const place = stream.pageStarts[page] + pageLetter
+    const empty = places.find(({ start, end }) => place >= start && place < end)
+    if (empty) {
+      const field = fields.find(({ key }) => key === empty.key)
+      return field && { field, near: empty.start, end: empty.end, empty: true }
+    }
+    const pageStart = stream.pageStarts[page]
+    const match = findField(
+      fields,
+      stream.text.slice(
+        pageStart,
+        stream.pageStarts[page + 1] ?? stream.text.length,
+      ),
+      () => stream.text.slice(0, pageStart),
+      pageLetter,
+    )
+    return (
+      match && {
+        field: match.field,
+        near: place - match.offset,
+        end: pageStart + match.end,
+        empty: false,
+      }
+    )
+  }
+
+  /** Where a field starts on the pages, if it's there. */
+  const findPlace = (field: PageField) => {
+    const { stream, places } = latest.current
+    const empty = places.find(({ key }) => key === field.key)
+    if (empty || field.blocks.length === 0) {
+      return empty?.start
+    }
+    // The start of a long paragraph is enough, since a page may break it.
+    for (const length of [30, 5]) {
+      const part = field.blocks[0].slice(0, length)
+      let tries = 0
+      for (
+        let i = stream.text.indexOf(part);
+        i !== -1 && tries < 100;
+        i = stream.text.indexOf(part, i + 1), tries++
+      ) {
+        const { page } = locatePlace(stream, i)
+        const match = fieldAt(page, i - stream.pageStarts[page])
+        if (match?.field.key === field.key && match.near === i) {
+          return i
+        }
+      }
+    }
+    return undefined
+  }
+
+  /**
+   * The letters of all the fields that can be typed in, run by run. The rest of
+   * the page is the template's own text.
+   */
+  const getFieldRuns = (accept: (field: PageField) => boolean) => {
+    const { fields, stream, places } = latest.current
+    const found: FieldRun[] = []
+    for (const field of fields) {
+      if (!isTyped(field) || !accept(field)) {
+        continue
+      }
+      const near = findPlace(field)
+      if (near === undefined) {
+        continue
+      }
+      const empty = places.find(({ key }) => key === field.key)
+      const letters = empty
+        ? Array.from({ length: empty.end - near }, (_, i) => near + i)
+        : alignField(
+            field.blocks.join(""),
+            stream,
+            near,
+            new Set(
+              field.blocks.map(
+                (_, i) => field.blocks.slice(0, i + 1).join("").length - 1,
+              ),
+            ),
+          )
+      let last: FieldRun | undefined
+      for (const place of letters) {
+        if (place === -1) {
+          continue
+        }
+        const { page, run } = locatePlace(stream, place)
+        if (last?.page !== page || last.run !== run) {
+          last = { field, near, empty: !!empty, page, run, letters: [] }
+          found.push(last)
+        }
+        last.letters.push(place)
+      }
+    }
+    return found
+  }
+
+  /** The letter of a field that is the closest to a place in its line. */
+  const startAt = (
+    { near, empty, page, run, letters }: FieldRun,
+    x: number,
+  ): EditingStart => {
+    const { stream } = latest.current
+    const element = getSheets()[page].querySelectorAll(".typst-text")[run]
+    let start: EditingStart = { near, at: "start" }
+    let best = Infinity
+    if (!empty) {
+      for (const place of letters) {
+        const box = getCharBox(element, locatePlace(stream, place).char)
+        const middle = (box.left + box.right) / 2
+        if (Math.abs(x - middle) < best) {
+          best = Math.abs(x - middle)
+          start = {
+            near,
+            letter: place,
+            after: box.rtl ? x < middle : x > middle,
+          }
+        }
+      }
+    }
+    return start
+  }
+
+  /** The place of a field's part of a run on the screen. */
+  const getFieldRect = ({ page, run, letters }: FieldRun) => {
+    const { stream } = latest.current
+    const element = getSheets()[page]?.querySelectorAll(".typst-text")[run]
+    if (!element) {
+      return undefined
+    }
+    const boxes = [letters[0], letters.at(-1)!].map((place) =>
+      getCharBox(element, locatePlace(stream, place).char),
+    )
+    return {
+      left: Math.min(...boxes.map(({ left }) => left)),
+      right: Math.max(...boxes.map(({ right }) => right)),
+      top: boxes[0].top,
+      bottom: boxes[0].bottom,
+    }
+  }
+
+  const getSheets = () => [
+    ...(container.current?.querySelectorAll(".preview-sheet") ?? []),
+  ]
+
+  /** Edits a field that wasn't pointed at, so it may be far on another page. */
+  const moveTo = (key: string, start: EditingStart) => {
+    const { stream } = latest.current
+    if (start.near < stream.text.length) {
+      const sheet = getSheets()[locatePlace(stream, start.near).page]
+      // Pages that are far away are only drawn once they are close.
+      if (sheet && !sheet.querySelector(".typst-text")) {
+        sheet.scrollIntoView({ block: "start" })
+      }
+    }
+    setEdited(undefined)
+    setTyping({ key, start })
+  }
+
+  const leaveField = (
+    direction: LeaveDirection,
+    from: { x: number; top: number; bottom: number } | undefined,
+    withEmpty: boolean,
+  ) => {
+    const { fields, typing } = latest.current
+    if (!typing) {
+      return false
+    }
+    if (!from) {
+      const order = fields
+        .filter(
+          (field) => isTyped(field) && (withEmpty || !isFieldEmpty(field)),
+        )
+        .map((field) => ({ field, place: findPlace(field) }))
+        .filter(
+          ({ field, place }) => place !== undefined || field.key === typing.key,
+        )
+      const current = order.find(({ field }) => field.key === typing.key)
+      if (current && current.place === undefined) {
+        current.place = typing.start.near
+      }
+      order.sort((a, b) => a.place! - b.place!)
+      const next =
+        order[order.indexOf(current!) + (direction === "next" ? 1 : -1)]
+      if (!current || !next) {
+        return false
+      }
+      moveTo(next.field.key, {
+        near: next.place!,
+        at: direction === "next" && !withEmpty ? "start" : "end",
+      })
+      return true
+    }
+
+    // The closest line above or below that belongs to another field.
+    const down = direction === "down"
+    const runs = getFieldRuns(({ key }) => key !== typing.key)
+    const rects = new Map(runs.map((run) => [run, getFieldRect(run)]))
+    // Fields that are next to this one, like in the same row of a table, start
+    // before it ends, so they aren't below it.
+    const isBeside = (field: PageField) =>
+      runs.some((run) => {
+        const rect = run.field === field && rects.get(run)
+        return (
+          rect &&
+          (down
+            ? rect.top < from.bottom - 3 && rect.bottom > from.top + 3
+            : rect.bottom > from.top + 3 && rect.top < from.bottom - 3)
+        )
+      })
+    let best = Infinity
+    let target: FieldRun | undefined
+    for (const run of runs) {
+      const rect = rects.get(run)
+      if (!rect) {
+        continue
+      }
+      const away = down ? rect.top - from.bottom : from.top - rect.bottom
+      const beside = Math.max(0, rect.left - from.x, from.x - rect.right)
+      const score = away + beside * 0.15
+      if (away > -3 && score < best && !isBeside(run.field)) {
+        best = score
+        target = run
+      }
+    }
+    if (!target) {
+      return false
+    }
+    moveTo(target.field.key, startAt(target, from.x))
+    return true
+  }
+
+  /** The place in the stream of a letter in a run of a page. */
+  const toLetter = (
+    page: number,
+    run: number,
+    { char, after }: { char: number; after: boolean },
+  ) => {
+    const { stream, pages } = latest.current
+    const text = pages[page] && getRunTexts(pages[page])[run]
+    if (!text) {
+      return
+    }
+    // A space belongs to the letter next to it.
+    if (isSpace(text[char] ?? "")) {
+      const next = [...text.slice(char)].findIndex((c) => !isSpace(c))
+      if (next !== -1) {
+        char += next
+        after = false
+      } else {
+        while (char > 0 && isSpace(text[char])) {
+          char--
+        }
+        after = true
+      }
+    }
+    if (isSpace(text[char])) {
+      return
+    }
+    let before = 0
+    for (let i = 0; i < char; i++) {
+      if (!isSpace(text[i])) {
+        before++
+      }
+    }
+    const pageLetter = getRunStarts(pages[page])[run] + before
+    return { pageLetter, place: stream.pageStarts[page] + pageLetter, after }
+  }
+
+  // ---- Undoing
+
+  const [pageHistory] = useState(() => new PageHistory())
+  const getValue = (key: string) => {
+    const field = latest.current.fields.find((field) => field.key === key)
+    return field?.kind === "title"
+      ? (latest.current.editing.document.title ?? "")
+      : field?.value
+  }
+  const setFieldValue = (field: PageField, value: string) => {
+    const { update, updateParameterAt } = latest.current.editing
+    if (field.kind === "title") {
+      update({ title: value })
+    } else {
+      updateParameterAt(field.path, value)
+    }
+  }
+  const [history] = useState(() => {
+    const go = (direction: "undo" | "redo") => {
+      const step = pageHistory[direction](getValue)
+      const { fields, typing } = latest.current
+      const field = fields.find(({ key }) => key === step?.key)
+      if (!step || !field) {
+        return
+      }
+      const near = findPlace(field) ?? 0
+      setFieldValue(field, step.value)
+      if (typing?.key === step.key && textEditor.current) {
+        textEditor.current.restore(step.value, step.selection)
+      } else {
+        moveTo(step.key, { near, selection: step.selection })
+      }
+    }
+    return {
+      undo: () => go("undo"),
+      redo: () => go("redo"),
+      canUndo: () => pageHistory.canUndo,
+      canRedo: () => pageHistory.canRedo,
+    }
+  })
+
+  // Also after leaving the text, as long as nothing else is typed in.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const key = getHistoryKey(e)
+      if (key && e.target === window.document.body) {
+        e.preventDefault()
+        history[key]()
+      }
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [])
+
+  // ---- Pointing on the page
 
   // Pointer events don't count clicks, so double clicks are counted here.
   const lastClick = useRef({ time: 0, x: 0, y: 0, count: 0 })
@@ -440,12 +907,12 @@ const Preview = ({
   const focusTrap = useRef<HTMLTextAreaElement>(null)
 
   const onPointerDown = useCallback((page: number, e: ReactPointerEvent) => {
-    if (e.button !== 0) {
-      return
-    }
     const sheet = (e.currentTarget as Element).closest(".preview-sheet")!
     if (e.pointerType !== "touch") {
-      handlePointer(page, e.nativeEvent, sheet, false)
+      const isMenu = e.button === 2 || (e.button === 0 && e.ctrlKey)
+      if (e.button === 0 || isMenu) {
+        handlePointer(page, e.nativeEvent, sheet, false, isMenu)
+      }
       return
     }
     // A finger on the page may be scrolling it, so only a tap edits. It is
@@ -469,9 +936,13 @@ const Preview = ({
   }, [])
 
   const handlePointer = useCallback(
-    (startPage: number, e: MouseEvent, startSheet: Element, touch: boolean) => {
-      const page = startPage
-      const sheet = startSheet
+    (
+      page: number,
+      e: MouseEvent,
+      sheet: Element,
+      touch: boolean,
+      isMenu = false,
+    ) => {
       const last = lastClick.current
       const count =
         e.timeStamp - last.time < 500 &&
@@ -485,67 +956,65 @@ const Preview = ({
         y: e.clientY,
         count,
       }
-      const { fields, stream, typing, pages } = latest.current
-      const locate = (
-        x: number,
-        y: number,
-        anyLine = false,
-        page = startPage,
-        sheet = startSheet,
-      ) => {
-        const hit = hitTest(sheet, x, y, anyLine)
-        if (!hit) {
-          return
-        }
-        const text = getRunTexts(pages[page])[hit.run] ?? ""
-        let { char, after } = hit
-        // A space belongs to the letter next to it.
-        if (isSpace(text[char] ?? "")) {
-          const next = [...text.slice(char)].findIndex((c) => !isSpace(c))
-          if (next !== -1) {
-            char += next
-            after = false
-          } else {
-            while (char > 0 && isSpace(text[char])) {
-              char--
-            }
-            after = true
-          }
-        }
-        let before = 0
-        for (let i = 0; i < char; i++) {
-          if (!isSpace(text[i])) {
-            before++
-          }
-        }
-        const pageLetter = getRunStarts(pages[page])[hit.run] + before
-        return {
-          pageLetter,
-          place: stream.pageStarts[page] + pageLetter,
-          after,
-        }
-      }
-      const at = locate(e.clientX, e.clientY)
+      const { fields, stream, typing } = latest.current
       // The page's own selection would get in the way.
       e.preventDefault()
-      if (!at) {
+
+      // The line that is closest to the pointer, unless it's far from the text.
+      const hit = hitTest(sheet, e.clientX, e.clientY)
+      let at =
+        hit && hit.distance < MAX_LINE_DISTANCE
+          ? toLetter(page, hit.run, hit)
+          : undefined
+      const match = at && fieldAt(page, at.pageLetter)
+      let target = match && {
+        field: match.field,
+        start: (match.empty
+          ? { near: match.near, at: "start" }
+          : {
+              near: match.near,
+              letter: at!.place,
+              after: at!.after,
+            }) as EditingStart,
+      }
+      if (hit && at && !match) {
+        // The template's own text, so what is meant is the field next to it.
+        const line = sheet
+          .querySelectorAll(".typst-text")
+          [hit.run].getBoundingClientRect()
+        let best = Infinity
+        for (const run of getFieldRuns(() => true)) {
+          const rect = run.page === page ? getFieldRect(run) : undefined
+          if (
+            !rect ||
+            Math.abs(rect.top + rect.bottom - line.top - line.bottom) >
+              line.height
+          ) {
+            continue
+          }
+          const away = Math.max(
+            0,
+            rect.left - e.clientX,
+            e.clientX - rect.right,
+          )
+          if (away < best) {
+            best = away
+            target = { field: run.field, start: startAt(run, e.clientX) }
+          }
+        }
+        if (target && "letter" in target.start) {
+          at = {
+            ...at,
+            place: target.start.letter,
+            after: target.start.after,
+          }
+        }
+      }
+      if (!at || !target) {
         stopEditing()
         return
       }
-      const pageText = stream.text.slice(
-        stream.pageStarts[page],
-        stream.pageStarts[page + 1] ?? stream.text.length,
-      )
-      const match = findField(
-        fields,
-        pageText,
-        () => stream.text.slice(0, stream.pageStarts[page]),
-        at.pageLetter,
-      )
-      if (!match) {
-        stopEditing()
-        return
-      }
+      const { field, start } = target
 
       // Dragging selects text, like in any editor, also from the first click.
       const followDrag = () => {
@@ -581,7 +1050,9 @@ const Preview = ({
               toPage = index
             }
           })
-          const to = locate(last.x, y, true, toPage, sheets[toPage] ?? sheet)
+          const over = sheets[toPage] ?? sheet
+          const hit = hitTest(over, last.x, y)
+          const to = hit && toLetter(toPage, hit.run, hit)
           if (to) {
             textEditor.current?.pointer(to.place, to.after, "extend")
           }
@@ -630,11 +1101,26 @@ const Preview = ({
         window.addEventListener("pointercancel", onUp)
       }
 
-      if (touch && !CHOSEN_KINDS.includes(match.field.kind)) {
+      if (touch && !CHOSEN_KINDS.includes(field.kind)) {
         focusTrap.current?.focus({ preventScroll: true })
+        fitToScreen(sheet)
       }
 
-      if (typing?.key === match.field.key && textEditor.current) {
+      if (isMenu) {
+        if (CHOSEN_KINDS.includes(field.kind)) {
+          return
+        }
+        if (typing?.key !== field.key || !textEditor.current) {
+          setEdited(undefined)
+          flushSync(() => setTyping({ key: field.key, start }))
+        } else if (!textEditor.current.isSelected(at.place)) {
+          textEditor.current.pointer(at.place, at.after, "set")
+        }
+        openMenuAt(e)
+        return
+      }
+
+      if (typing?.key === field.key && textEditor.current) {
         textEditor.current.pointer(
           at.place,
           at.after,
@@ -652,7 +1138,7 @@ const Preview = ({
         return
       }
 
-      if (CHOSEN_KINDS.includes(match.field.kind)) {
+      if (CHOSEN_KINDS.includes(field.kind)) {
         const region = findRegion(
           sheet,
           fields,
@@ -660,24 +1146,133 @@ const Preview = ({
           e,
         )
         setTyping(undefined)
-        setEdited(region && { page, region, key: match.field.key })
+        setEdited(region && { page, region, key: field.key })
         return
       }
       setEdited(undefined)
       if (!touch) {
         followDrag()
       }
-      setTyping({
-        key: match.field.key,
-        start: {
-          letter: at.place,
-          after: at.after,
-          near: at.place - match.offset,
-        },
-      })
+      setTyping({ key: field.key, start })
     },
     [],
   )
+
+  /**
+   * The browser's own menu, with a real copy and paste, needs a text field
+   * under the pointer. So the hidden one waits there until the menu closes.
+   */
+  const openMenuAt = (e: MouseEvent) => {
+    const input =
+      container.current?.querySelector<HTMLElement>(".page-text-input")
+    const origin = container.current?.getBoundingClientRect()
+    if (!input || !origin) {
+      return
+    }
+    input.style.setProperty("--menu-x", `${e.clientX - origin.left - 12}px`)
+    input.style.setProperty("--menu-y", `${e.clientY - origin.top - 12}px`)
+    input.dataset.menu = ""
+    const close = () => {
+      delete input.dataset.menu
+      for (const event of ["pointerdown", "keydown", "input", "wheel"]) {
+        window.removeEventListener(event, close, true)
+      }
+      input.removeEventListener("pointermove", close)
+    }
+    for (const event of ["pointerdown", "keydown", "input", "wheel"]) {
+      window.addEventListener(event, close, true)
+    }
+    input.addEventListener(
+      "contextmenu",
+      () => input.addEventListener("pointermove", close),
+      { once: true },
+    )
+  }
+
+  // On a phone the letters of a whole page are too small to edit, so its text
+  // fills the screen, without the margins.
+  const [fit, setFit] = useState(1)
+  const fitToScreen = (sheet: Element) => {
+    const view = scroller.current!
+    const getText = () => {
+      const rects = [...sheet.querySelectorAll(".typst-text")].map((run) =>
+        run.getBoundingClientRect(),
+      )
+      return {
+        left: Math.min(...rects.map((rect) => rect.left)),
+        right: Math.max(...rects.map((rect) => rect.right)),
+      }
+    }
+    const { left, right } = getText()
+    const scale = Math.min((view.clientWidth - 20) / (right - left), 2)
+    if (view.clientWidth > 600 || !(scale > 1.1)) {
+      return
+    }
+    flushSync(() => setFit((fit) => fit * scale))
+    const text = getText()
+    const bounds = view.getBoundingClientRect()
+    view.scrollLeft +=
+      (text.left + text.right) / 2 - (bounds.left + bounds.right) / 2
+  }
+
+  // A page that is wider than the screen moves sideways, without the tools.
+  const ribbon = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const view = scroller.current!
+    const onScroll = () => {
+      ribbon.current!.style.transform = view.scrollLeft
+        ? `translateX(${view.scrollLeft}px)`
+        : ""
+    }
+    view.addEventListener("scroll", onScroll, { passive: true })
+    return () => view.removeEventListener("scroll", onScroll)
+  }, [])
+
+  // The pointer shows what can be typed in, and what the template wrote.
+  const overRun = useRef<Element | null>(null)
+  const onPointerMove = useCallback((e: ReactPointerEvent) => {
+    const run = (e.target as Element).closest(".typst-text")
+    if (e.pointerType !== "mouse" || run === overRun.current) {
+      return
+    }
+    overRun.current = run
+    const sheet = run?.closest(".preview-sheet")
+    let kind = "none"
+    if (run && sheet) {
+      const page = getSheets().indexOf(sheet)
+      const index = [...sheet.querySelectorAll(".typst-text")].indexOf(run)
+      const letter = toLetter(page, index, hitRun(run, e.clientX))
+      const match = letter && fieldAt(page, letter.pageLetter)
+      kind = !match
+        ? "none"
+        : CHOSEN_KINDS.includes(match.field.kind)
+          ? "choose"
+          : "text"
+    }
+    container.current!.dataset.over = kind
+  }, [])
+
+  // A new document is ready for typing, like in any word processor.
+  const wasReady = useRef(false)
+  useEffect(() => {
+    if (wasReady.current || !preview || !fresh) {
+      return
+    }
+    wasReady.current = true
+    const typed = fields.filter(isTyped)
+    if (
+      showAll &&
+      places.length > 0 &&
+      typed.every(isFieldEmpty) &&
+      window.matchMedia("(pointer: fine)").matches &&
+      window.document.activeElement === window.document.body
+    ) {
+      setTyping({
+        key: places[0].key,
+        start: { near: places[0].start, at: "start" },
+      })
+    }
+  }, [preview, fresh])
 
   // Clicking outside of the pages ends the editing.
   useEffect(() => {
@@ -732,7 +1327,7 @@ const Preview = ({
 
   return (
     <>
-      <div className="page-ribbon">
+      <div className="page-ribbon" ref={ribbon}>
         {/* Always there, like in Google Docs, and usable while editing. */}
         <div
           className="ribbon-tools"
@@ -740,7 +1335,7 @@ const Preview = ({
         >
           <EditorRibbon editor={activeEditor} />
           {!edited && !typing && (
-            <span className="ribbon-hint">לחצו על טקסט בדף כדי לערוך אותו</span>
+            <span className="ribbon-hint">לחצו על הדף כדי לכתוב בו</span>
           )}
         </div>
         <span
@@ -764,12 +1359,29 @@ const Preview = ({
               </Button>
             </Menu.Target>
             <Menu.Dropdown mah={320} style={{ overflowY: "auto" }}>
+              <Menu.Item
+                closeMenuOnClick={false}
+                onClick={() => {
+                  stopEditing()
+                  setShowEmpty(!showEmpty)
+                }}
+              >
+                {showEmpty ? "הסתרה מהדף" : "הצגה באפור על הדף"}
+                <div className="menu-note">לא יופיעו ב-PDF וב-Word</div>
+              </Menu.Item>
+              <Menu.Divider />
               {emptyFields.map((field) => (
                 <Menu.Item
                   key={field.key}
                   onClick={() => {
+                    const near = findPlace(field)
+                    if (isTyped(field) && near !== undefined) {
+                      moveTo(field.key, { near, at: "start" })
+                      return
+                    }
                     setTyping(undefined)
                     setEdited({ key: field.key })
+                    scroller.current?.scrollTo({ top: 0 })
                   }}
                 >
                   {field.label}
@@ -824,7 +1436,8 @@ const Preview = ({
         className="preview-pages"
         data-night={nightMode || undefined}
         // At 100%, the page has its real size, an A4 page on the screen.
-        style={{ width: `calc(min(100%, 794px) * ${zoom / 100})` }}
+        style={{ width: `calc(min(100%, 794px) * ${(zoom / 100) * fit})` }}
+        onPointerMove={onPointerMove}
       >
         {edited?.page === undefined && editedField && (
           <div className="new-field">
@@ -843,6 +1456,7 @@ const Preview = ({
                 scroller={scroller}
                 onPointerDown={onPointerDown}
                 onDrawn={relayout}
+                placeholders={pagePlaceholders[index]}
               >
                 {edited?.page === index && editor}
               </Page>
@@ -859,11 +1473,25 @@ const Preview = ({
                     : typedField.value
                 }
                 defaultContent={typedField.parameter?.defaultContent}
-                onChange={(value) =>
-                  typedField.kind === "title"
-                    ? editing.update({ title: value })
-                    : editing.updateParameterAt(typedField.path, value)
+                onChange={(value, change) => {
+                  pageHistory.record({ ...change, key: typedField.key })
+                  setFieldValue(typedField, value)
+                }}
+                history={history}
+                emptyPlace={
+                  places.find(({ key }) => key === typedField.key)?.start
                 }
+                caretLine={caretLine}
+                onEmptyLine={(index) =>
+                  setEmptyLine((line) =>
+                    index === undefined
+                      ? undefined
+                      : line?.key === typing.key && line.index === index
+                        ? line
+                        : { key: typing.key, index },
+                  )
+                }
+                onLeave={leaveField}
                 stream={stream}
                 fresh={fresh}
                 container={container}

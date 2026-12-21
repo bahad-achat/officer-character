@@ -790,8 +790,22 @@ body,
   position: relative;
 }
 
-.preview-page .typst-text {
+.preview-pages[data-over="text"] .typst-text {
   cursor: text;
+}
+
+.preview-pages[data-over="choose"] .typst-text {
+  cursor: pointer;
+}
+
+/* Where an empty field is. It isn't part of the document. */
+.page-empty {
+  fill: #80868b;
+}
+
+.menu-note {
+  color: var(--mantine-color-dimmed);
+  font-size: 12px;
 }
 
 .page-caret {
@@ -837,11 +851,21 @@ body,
 .page-text-input {
   position: absolute;
   z-index: -1;
-  width: 300px;
+  /* As small as the caret, so the browser never scrolls the page to show it. */
+  width: 24px;
   height: 24px;
   overflow: hidden;
   opacity: 0;
   pointer-events: none;
+}
+
+/* Under the pointer while the browser's menu is open, to copy and paste. */
+.page-text-input[data-menu] {
+  left: var(--menu-x) !important;
+  top: var(--menu-y) !important;
+  z-index: 3;
+  width: 24px;
+  pointer-events: auto;
 }
 
 .page-text-input textarea,
@@ -850,6 +874,7 @@ body,
   min-height: 24px;
   font-size: 16px;
   caret-color: transparent;
+  white-space: pre !important;
 }
 
 .preview-sheet {

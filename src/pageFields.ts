@@ -154,7 +154,11 @@ export const setIn = (
   [key, ...rest]: (string | number)[],
   value: any,
 ): any => {
-  const copy = Array.isArray(target) ? [...target] : { ...target }
+  const copy: any = Array.isArray(target)
+    ? [...target]
+    : !target && typeof key === "number"
+      ? []
+      : { ...target }
   copy[key] = rest.length === 0 ? value : setIn(copy[key], rest, value)
   return copy
 }

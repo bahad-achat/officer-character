@@ -34,6 +34,7 @@ import {
   useSaveFailed,
 } from "../hooks"
 import { OCDocument, OCDocuments } from "../models"
+import { flushDeferred } from "../deferred"
 import { setIn } from "../pageFields"
 import { getTemplates, getTemplatesByGroup } from "../templateRegistry"
 import {
@@ -50,6 +51,28 @@ import { Settings } from "./SettingsPage"
 
 const SAVE_DELAY_MS = 300
 const NO_PARAMETERS: TemplateParameter[] = []
+
+/** Fields that can repeat start with one item, which is filled in like a form. */
+const addFirstItems = (
+  parameters: TemplateParameter[],
+  values: Record<string, any> = {},
+) => {
+  let result = values
+  for (const { name, variadic, children = [] } of parameters) {
+    if (!variadic) {
+      continue
+    }
+    const items: any[] = values[name] || [{}]
+    if (!Array.isArray(items)) {
+      continue
+    }
+    const filled = items.map((item) => addFirstItems(children, item ?? {}))
+    if (items !== values[name] || filled.some((item, i) => item !== items[i])) {
+      result = { ...result, [name]: filled }
+    }
+  }
+  return result
+}
 
 const RenameDocumentModal = ({ documentName }: { documentName: string }) => {
   const [name, setName] = useState(documentName)
@@ -231,6 +254,36 @@ const DocumentEditor = ({ documentName }: { documentName: string }) => {
       })),
     [updateDocument],
   )
+
+  // The form fills these in, and without it the page needs them as well.
+  const templateParameters =
+    templates[document.type]?.parameters ?? NO_PARAMETERS
+  useEffect(() => {
+    if (view !== "page") {
+      return
+    }
+    const { parameters } = latestDocuments.current[documentName]
+    const filled = addFirstItems(templateParameters, parameters)
+    if (filled !== parameters && Object.keys(filled).length > 0) {
+      updateDocument(() => ({ parameters: filled }), true)
+    }
+  }, [view, document.type])
+
+  // Everything is saved already, so the browser shouldn't offer to save a file.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        ["s", "ד"].includes(e.key.toLowerCase())
+      ) {
+        e.preventDefault()
+        flushDeferred()
+      }
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [])
 
   // Goes over all of the documents, so it only runs when the recipients change.
   const people = useMemo(
@@ -545,7 +598,8 @@ const DocumentEditor = ({ documentName }: { documentName: string }) => {
           <div className="editor-column editor-preview" ref={previewColumn}>
             <Preview
               document={document}
-              parameters={template?.parameters ?? NO_PARAMETERS}
+              parameters={templateParameters}
+              pageOnly={view === "page"}
               people={people}
               update={update}
               updateParameterAt={updateParameterAt}
