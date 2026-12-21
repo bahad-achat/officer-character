@@ -569,6 +569,38 @@ body,
   flex: none;
 }
 
+.editor-toolbar {
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.editor-toolbar[data-open] {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.editor-toolbar:not([data-open])
+  .mantine-RichTextEditor-controlsGroup[data-overflow] {
+  display: none;
+}
+
+/* The button stays at the end of the first row, and the rest of the tools
+   open in a row under it. */
+.editor-toolbar .toolbar-more {
+  order: 1;
+  margin-inline-start: auto;
+}
+
+.toolbar-break {
+  order: 2;
+  flex-basis: 100%;
+  height: 0;
+}
+
+.editor-toolbar .mantine-RichTextEditor-controlsGroup[data-overflow] {
+  order: 3;
+}
+
 .mantine-RichTextEditor-control {
   border: 0;
   border-radius: 4px !important;
@@ -608,7 +640,8 @@ body,
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 52px;
+  min-height: 52px;
+  padding-block: 6px;
   margin-inline: -24px;
   padding-inline: 12px;
   background: var(--canvas);
@@ -620,8 +653,8 @@ body,
   min-width: 0;
   display: flex;
   align-items: center;
-  height: 40px;
-  padding-inline: 8px;
+  min-height: 40px;
+  padding: 4px 8px;
   border-radius: 20px;
   background: var(--toolbar);
 }
@@ -642,6 +675,7 @@ body,
 }
 
 .ribbon-tools .mantine-RichTextEditor-controlsGroup {
+  background: none;
   gap: 2px;
   padding-inline: 6px;
   border-inline-start: 1px solid var(--line);
@@ -655,6 +689,23 @@ body,
   height: 28px;
   min-width: 28px;
   color: var(--mantine-color-text);
+  background: transparent;
+}
+
+.ribbon-tools .mantine-RichTextEditor-control[data-active] {
+  background: var(--mantine-primary-color-light);
+  color: var(--mantine-primary-color-light-color);
+}
+
+@media (hover: hover) {
+  .ribbon-tools .mantine-RichTextEditor-control:hover {
+    background: var(--line);
+  }
+}
+
+/* The rows under the button can wrap anywhere, so they have no lines. */
+.ribbon-tools .mantine-RichTextEditor-controlsGroup[data-overflow] {
+  border-inline-start: 0;
 }
 
 .ribbon-tools[data-disabled] .mantine-RichTextEditor-root {

@@ -2,6 +2,7 @@ import { RichTextEditor } from "@mantine/tiptap"
 import {
   IconColumnInsertLeft,
   IconColumnRemove,
+  IconDots,
   IconFileTypeDocx,
   IconRowInsertBottom,
   IconRowRemove,
@@ -139,10 +140,73 @@ const EditorToolbar = memo(
           : "",
     })
 
+    const toolbar = useRef<HTMLDivElement>(null)
+    const [open, setOpen] = useState(false)
+    const [overflowing, setOverflowing] = useState(false)
+
+    // The tools that don't fit wait behind a button, like in Google Docs.
+    const fit = useCallback(() => {
+      const element = toolbar.current
+      if (!element) {
+        return
+      }
+      const groups = [
+        ...element.querySelectorAll<HTMLElement>(
+          ":scope > .mantine-RichTextEditor-controlsGroup:not(.toolbar-more)",
+        ),
+      ]
+      groups.forEach((group) => group.removeAttribute("data-overflow"))
+      const more = element.querySelector<HTMLElement>(".toolbar-more")
+      // The room the toolbar may take, not the room it takes now.
+      const container =
+        element.closest(".ribbon-tools") ?? element.parentElement!
+      const inside = (box: Element) => {
+        const style = getComputedStyle(box)
+        return (
+          parseFloat(style.paddingLeft) +
+          parseFloat(style.paddingRight) +
+          parseFloat(style.borderLeftWidth) +
+          parseFloat(style.borderRightWidth)
+        )
+      }
+      const available =
+        container.clientWidth - inside(container) - inside(element)
+      let used = 0
+      let hidden = false
+      groups.forEach((group, index) => {
+        used += group.offsetWidth
+        const room =
+          index === groups.length - 1
+            ? available
+            : available - (more?.offsetWidth || 36)
+        if (hidden || used > room) {
+          hidden = true
+          group.setAttribute("data-overflow", "")
+        }
+      })
+      setOverflowing(hidden)
+    }, [])
+
+    useLayoutEffect(fit)
+
+    useEffect(() => {
+      const element = toolbar.current
+      if (!element) {
+        return
+      }
+      const observer = new ResizeObserver(() => fit())
+      observer.observe(
+        element.closest(".ribbon-tools") ?? element.parentElement!,
+      )
+      return () => observer.disconnect()
+    }, [fit])
+
     return (
       <RichTextEditor.Toolbar
+        ref={toolbar}
         dir="ltr"
-        style={{ flexWrap: "nowrap", overflowX: "auto" }}
+        className="editor-toolbar"
+        data-open={open || undefined}
       >
         <RichTextEditor.ControlsGroup>
           <RichTextEditor.Bold />
@@ -240,6 +304,20 @@ const EditorToolbar = memo(
           <RichTextEditor.Undo />
           <RichTextEditor.Redo />
         </RichTextEditor.ControlsGroup>
+        {overflowing && open && <div className="toolbar-break" />}
+        {overflowing && (
+          <RichTextEditor.ControlsGroup className="toolbar-more">
+            <RichTextEditor.Control
+              onClick={() => setOpen(!open)}
+              active={open}
+              aria-expanded={open}
+              aria-label={open ? "פחות כלים" : "עוד כלים"}
+              title={open ? "פחות כלים" : "עוד כלים"}
+            >
+              <IconDots size={16} stroke={1.5} />
+            </RichTextEditor.Control>
+          </RichTextEditor.ControlsGroup>
+        )}
       </RichTextEditor.Toolbar>
     )
   },

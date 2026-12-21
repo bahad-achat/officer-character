@@ -263,31 +263,42 @@ const getRunStarts = (page: PreviewPage) => {
 }
 
 /** The letter of a page under the pointer, or the closest one in its line. */
-const hitTest = (sheet: Element, x: number, y: number) => {
+const hitTest = (sheet: Element, x: number, y: number, anyLine = false) => {
   const runs = [...sheet.querySelectorAll(".preview-page .typst-text")]
-  let run = (document.elementFromPoint(x, y) as Element | null)?.closest(
-    ".typst-text",
-  )
-  if (!run || !sheet.contains(run)) {
-    let best = Infinity
-    for (const candidate of runs) {
-      const rect = candidate.getBoundingClientRect()
-      if (y < rect.top - 2 || y > rect.bottom + 2) {
-        continue
+  // The run is found from where its letters are drawn, not from what the
+  // browser says is under the pointer: Safari answers with the wrong cell of
+  // a table, and a long word that spills into the next cell covers it.
+  const distanceTo = (left: number, right: number) =>
+    x < left ? left - x : x > right ? x - right : 0
+  let run: Element | undefined
+  let best = Infinity
+  for (const candidate of runs) {
+    const rect = candidate.getBoundingClientRect()
+    if (!anyLine && (y < rect.top - 2 || y > rect.bottom + 2)) {
+      continue
+    }
+    const above =
+      y < rect.top ? rect.top - y : y > rect.bottom ? y - rect.bottom : 0
+    let across = distanceTo(rect.left, rect.right)
+    if (across === 0) {
+      const length = candidate.querySelector(".tsel")?.textContent?.length ?? 0
+      across = Infinity
+      for (let char = 0; char < length && across > 0; char++) {
+        const box = getCharBox(candidate, char)
+        across = Math.min(across, distanceTo(box.left, box.right))
       }
-      const distance =
-        x < rect.left ? rect.left - x : x > rect.right ? x - rect.right : 0
-      if (distance < best) {
-        best = distance
-        run = candidate
-      }
+    }
+    const distance = above * 1000 + across
+    if (distance < best) {
+      best = distance
+      run = candidate
     }
   }
   if (!run) {
     return
   }
   const text = run.querySelector(".tsel")?.textContent ?? ""
-  let best = Infinity
+  best = Infinity
   let result: { char: number; after: boolean } | undefined
   for (let char = 0; char < text.length; char++) {
     const box = getCharBox(run, char)
@@ -458,7 +469,9 @@ const Preview = ({
   }, [])
 
   const handlePointer = useCallback(
-    (page: number, e: MouseEvent, sheet: Element, touch: boolean) => {
+    (startPage: number, e: MouseEvent, startSheet: Element, touch: boolean) => {
+      const page = startPage
+      const sheet = startSheet
       const last = lastClick.current
       const count =
         e.timeStamp - last.time < 500 &&
@@ -473,8 +486,14 @@ const Preview = ({
         count,
       }
       const { fields, stream, typing, pages } = latest.current
-      const locate = (x: number, y: number) => {
-        const hit = hitTest(sheet, x, y)
+      const locate = (
+        x: number,
+        y: number,
+        anyLine = false,
+        page = startPage,
+        sheet = startSheet,
+      ) => {
+        const hit = hitTest(sheet, x, y, anyLine)
         if (!hit) {
           return
         }
@@ -530,18 +549,85 @@ const Preview = ({
 
       // Dragging selects text, like in any editor, also from the first click.
       const followDrag = () => {
-        const onMove = (move: PointerEvent) => {
-          const to = locate(move.clientX, move.clientY)
+        let last: { x: number; y: number } | undefined
+        let frame = 0
+        const extend = () => {
+          if (!last) {
+            return
+          }
+          const box = scroller.current?.getBoundingClientRect()
+          // Between the lines, or past the edge, the closest line is meant.
+          const y = box
+            ? Math.max(box.top + 1, Math.min(box.bottom - 1, last.y))
+            : last.y
+          // The page under the pointer, which may be another one.
+          const sheets = [
+            ...(sheet.parentElement?.querySelectorAll(
+              ":scope > .preview-sheet",
+            ) ?? []),
+          ]
+          let toPage = page
+          let best = Infinity
+          sheets.forEach((candidate, index) => {
+            const rect = candidate.getBoundingClientRect()
+            const distance =
+              y < rect.top
+                ? rect.top - y
+                : y > rect.bottom
+                  ? y - rect.bottom
+                  : 0
+            if (distance < best && candidate.querySelector(".typst-text")) {
+              best = distance
+              toPage = index
+            }
+          })
+          const to = locate(last.x, y, true, toPage, sheets[toPage] ?? sheet)
           if (to) {
             textEditor.current?.pointer(to.place, to.after, "extend")
           }
         }
+        // Near the top or the bottom, the page scrolls on, like in Docs.
+        const autoScroll = () => {
+          frame = 0
+          const element = scroller.current
+          if (!last || !element) {
+            return
+          }
+          const box = element.getBoundingClientRect()
+          const EDGE = 40
+          const step =
+            last.y < box.top + EDGE
+              ? -Math.min(EDGE, box.top + EDGE - last.y)
+              : last.y > box.bottom - EDGE
+                ? Math.min(EDGE, last.y - (box.bottom - EDGE))
+                : 0
+          if (step === 0) {
+            return
+          }
+          const before = element.scrollTop
+          element.scrollTop += step / 2
+          if (element.scrollTop !== before) {
+            extend()
+            frame = requestAnimationFrame(autoScroll)
+          }
+        }
+        const onMove = (move: PointerEvent) => {
+          last = { x: move.clientX, y: move.clientY }
+          extend()
+          if (!frame) {
+            frame = requestAnimationFrame(autoScroll)
+          }
+        }
         const onUp = () => {
+          cancelAnimationFrame(frame)
+          last = undefined
           window.removeEventListener("pointermove", onMove)
           window.removeEventListener("pointerup", onUp)
+          window.removeEventListener("pointercancel", onUp)
         }
         window.addEventListener("pointermove", onMove)
         window.addEventListener("pointerup", onUp)
+        window.addEventListener("pointercancel", onUp)
       }
 
       if (touch && !CHOSEN_KINDS.includes(match.field.kind)) {

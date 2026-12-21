@@ -297,6 +297,18 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
       boxCache.current.clear()
     }, [stream, layoutVersion])
 
+    // The boxes are where the letters are on the screen, so a scroll moves
+    // them too.
+    useEffect(() => {
+      const view = scroller.current
+      if (!view) {
+        return
+      }
+      const onScroll = () => boxCache.current.clear()
+      view.addEventListener("scroll", onScroll, { passive: true })
+      return () => view.removeEventListener("scroll", onScroll)
+    }, [])
+
     useLayoutEffect(() => {
       if (!fresh) {
         return
@@ -349,11 +361,17 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
       }
       const { text, offsets } = current
       // The letter after the caret, in the same paragraph.
+      // A letter that is on a page that isn't drawn has no box, and then
+      // the caret is off the screen anyway.
+      const hidden = (letter: number) => current.map[letter] !== -1
       let next = offsets.findIndex((place) => place >= offset)
       if (next !== -1 && !text.slice(offset, offsets[next]).includes("\n")) {
         const box = getBox(next)
         if (box) {
           return { x: leadingEdge(box), box }
+        }
+        if (hidden(next)) {
+          return undefined
         }
       }
       // Otherwise the letter before it.
@@ -361,6 +379,9 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
       for (let letter = previous; letter >= 0; letter--) {
         const box = getBox(letter)
         if (!box) {
+          if (hidden(letter)) {
+            return undefined
+          }
           continue
         }
         const between = text.slice(offsets[letter] + 1, offset)
