@@ -132,6 +132,11 @@ const NO_LINES = {
 const LATIN =
   /[A-Za-z][A-Za-z0-9@._'’&/:+-]*(?: +[A-Za-z][A-Za-z0-9@._'’&/:+-]*)*/g
 
+const BLANK_LINES = /^(?:_ ){8,}$/
+const hasBlankLines = (node: TypstNode): boolean =>
+  (node.func === "text" && BLANK_LINES.test(String(node.text))) ||
+  childrenOf(node).some(hasBlankLines)
+
 // These are written at the end of the line, like in base.typ.
 const RESPONSIBILITY = /(?:אחריות|אחראי).*תג.?ב.*/
 
@@ -360,7 +365,7 @@ class WordConverter {
       switch (node.func) {
         case "text":
           // Blank lines to fill in by hand, which are underlined in the PDF.
-          if (/^(?:_ ){8,}$/.test(String(node.text))) {
+          if (BLANK_LINES.test(String(node.text))) {
             return [
               this.run("_".repeat(Math.round(node.text.length * 0.75)), {
                 ...style,
@@ -614,6 +619,11 @@ class WordConverter {
             ],
           )
         } else {
+          // The words before blank lines shouldn't be spread over the line.
+          const { alignment } = context
+          if (pending.some(hasBlankLines)) {
+            context = { ...context, alignment: AlignmentType.START }
+          }
           addParagraph(
             this.inline(
               pending,
@@ -622,6 +632,7 @@ class WordConverter {
               heading !== undefined,
             ),
           )
+          context = { ...context, alignment }
         }
       }
       pending = []
