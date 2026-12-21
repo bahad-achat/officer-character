@@ -45,7 +45,14 @@ export const getRecentTypes = (documents: OCDocuments, max: number) => {
 }
 
 /** How the first page of a kind of document looks. */
-export const TemplatePage = ({ type }: { type: string }) => {
+export const TemplatePage = ({
+  type,
+  eager,
+}: {
+  type: string
+  // Whether it's seen as soon as the site opens.
+  eager?: boolean
+}) => {
   const theme = useMantineTheme()
   const template = getTemplates()[type]
   return (
@@ -54,7 +61,7 @@ export const TemplatePage = ({ type }: { type: string }) => {
         <img
           src={`/templates/${type}.webp`}
           alt=""
-          loading="lazy"
+          loading={eager ? "eager" : "lazy"}
           draggable={false}
         />
       ) : (

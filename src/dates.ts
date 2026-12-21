@@ -3,7 +3,10 @@ import { OCDocument } from "./models"
 import { ENGLISH_MONTHS } from "./utilities"
 
 /** The document's dates, the way they are written in it. */
-export const getDateParts = ({ date: value, afterSunset }: OCDocument) => {
+export const getDateParts = ({
+  date: value,
+  afterSunset,
+}: Pick<OCDocument, "date" | "afterSunset">) => {
   if (!value) {
     return
   }

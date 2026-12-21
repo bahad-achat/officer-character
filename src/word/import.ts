@@ -2,14 +2,24 @@ import { Editor, JSONContent } from "@tiptap/react"
 import mammoth from "mammoth/mammoth.browser.js"
 import { editorExtensions } from "../editorExtensions"
 import { shrinkImage } from "../images"
-import { LIST_INDENT, RECIPIENT_STYLE_NAME, SENDER_STYLE_NAME } from "./styles"
+import { nestItemContents } from "./lists"
+import {
+  ITEM_CONTENT_END,
+  ITEM_CONTENT_START,
+  LEFT_ALIGNED,
+  LIST_BREAK,
+  MAX_LEVELS,
+  prepareWordFile,
+  WIDTH_MARK,
+} from "./prepare"
+import { RECIPIENT_STYLE_NAME, SENDER_STYLE_NAME } from "./styles"
 import { TYPE_TO_EXTENSION } from "../typst"
+import { ENGLISH_MONTHS } from "../utilities"
+import { getDateParts } from "../dates"
 
 const CENTERED = "oc-centered"
 const LETTERHEAD = "oc-letterhead"
-// Paragraphs that continue an item of a list, by its level.
-const IN_ITEM = "oc-in-item-"
-const ITEM_LEVELS = [1, 2, 3, 4, 5, 6]
+const OWN_STYLE = /^oc-/
 // The site adds these by itself, so only what's between them is the text.
 const LETTERHEAD_STYLES = [
   SENDER_STYLE_NAME,
@@ -19,26 +29,125 @@ const LETTERHEAD_STYLES = [
   "closing",
   "signature",
 ]
+// Paragraphs that keep a class of their own, by the name of their style.
+const KEPT_STYLES = [
+  CENTERED,
+  LEFT_ALIGNED,
+  LETTERHEAD,
+  ITEM_CONTENT_END,
+  LIST_BREAK,
+  ...Array.from(
+    { length: MAX_LEVELS },
+    (_, level) => ITEM_CONTENT_START + (level + 1),
+  ),
+]
+
+const TITLE = /^\s*הנדון\s*:\s*/
+const RECIPIENT = /^\s*(אל|דע)\s*:\s*/
+// The way that the site writes it: 5 בינואר 2027
+const DATE = /^\s*(\d{1,2}) ב(\S+) (\d{4})\s*$/
+const GREETING = /^\s*שלום רב,?\s*$/
+// The title is at the top of a letter, after a few lines at most.
+const MAX_LINES_BEFORE_TITLE = 30
+
+/** What a letter says about itself, which has fields of its own here. */
+export interface LetterProperties {
+  title?: string
+  to?: string[]
+  da?: string[]
+  date?: string
+  afterSunset?: boolean
+}
 
 export interface WordImport {
   html: string
   skippedImages: number
+  properties: LetterProperties
 }
 
-/** Converts a .docx file to HTML that only uses what our editor supports. */
-export const importFromWord = async (file: File): Promise<WordImport> => {
+/** Reads a date that the site wrote, with the Hebrew date that is next to it. */
+const readDate = (text: string, texts: string[]) => {
+  const [, day, month, year] = DATE.exec(text) ?? []
+  const monthIndex = ENGLISH_MONTHS.indexOf(month)
+  if (monthIndex === -1) {
+    return undefined
+  }
+  const date = new Date(Number(year), monthIndex, Number(day)).toISOString()
+  // After sunset the Hebrew date is already the one of the next day.
+  const afterSunset = [true, false].find((afterSunset) =>
+    texts.includes(getDateParts({ date, afterSunset })!.hebdate.join(" ")),
+  )
+  return { date, afterSunset: afterSunset || undefined }
+}
+
+/** Takes the title, the recipients and the date out of the text. */
+const takeProperties = (body: HTMLElement): LetterProperties => {
+  const lines = [...body.children].slice(0, MAX_LINES_BEFORE_TITLE)
+  const getText = (line: Element) => line.textContent ?? ""
+  const title = lines.find(
+    (line) => line.tagName === "P" && TITLE.test(getText(line)),
+  )
+  if (!title) {
+    return {}
+  }
+  const recipients: Record<string, string[]> = { אל: [], דע: [] }
+  const before = lines.slice(0, lines.indexOf(title))
+  // The two dates may be two lines of one paragraph.
+  const getLines = (line: Element) => {
+    const copy = line.cloneNode(true) as Element
+    copy.querySelectorAll("br").forEach((br) => br.replaceWith("\n"))
+    return getText(copy)
+      .split("\n")
+      .map((text) => text.trim())
+  }
+  const texts = before.flatMap(getLines)
+  let date: ReturnType<typeof readDate>
+  for (const line of before) {
+    const text = getText(line)
+    const lineDate = getLines(line)
+      .map((text) => readDate(text, texts))
+      .find((date) => date)
+    if (lineDate) {
+      date = lineDate
+      line.remove()
+      continue
+    }
+    const kind = RECIPIENT.exec(text)?.[1]
+    if (kind) {
+      recipients[kind].push(text.replace(RECIPIENT, "").trim())
+    }
+    // The site writes the greeting as well.
+    if (kind || GREETING.test(text)) {
+      line.remove()
+    }
+  }
+  title.remove()
+  return {
+    title: getText(title).replace(TITLE, "").trim(),
+    to: recipients["אל"],
+    da: recipients["דע"],
+    ...date,
+  }
+}
+
+/**
+ * Converts a .docx file to HTML that only uses what our editor supports.
+ *
+ * @param asLetter whether the title and the recipients go to their own fields
+ */
+export const importFromWord = async (
+  file: File,
+  { asLetter = false } = {},
+): Promise<WordImport> => {
   let isOurs = false
   const { value } = await mammoth.convertToHtml(
-    { arrayBuffer: await file.arrayBuffer() },
+    { arrayBuffer: await prepareWordFile(await file.arrayBuffer()) },
     {
       styleMap: [
         "u => u",
         "highlight => mark",
-        `p[style-name='${CENTERED}'] => p.${CENTERED}:fresh`,
-        `p[style-name='${LETTERHEAD}'] => p.${LETTERHEAD}:fresh`,
-        ...ITEM_LEVELS.map(
-          (level) =>
-            `p[style-name='${IN_ITEM}${level}'] => p.${IN_ITEM}${level}:fresh`,
+        ...KEPT_STYLES.map(
+          (style) => `p[style-name='${style}'] => p.${style}:fresh`,
         ),
       ],
       transformDocument: (document: any) => {
@@ -49,18 +158,20 @@ export const importFromWord = async (file: File): Promise<WordImport> => {
           return paragraph
         })(document)
         return transforms.paragraph((paragraph: any) => {
+          const withStyle = (style: string) => ({
+            ...paragraph,
+            styleId: style,
+            styleName: style,
+          })
           const style = paragraph.styleName ?? ""
+          if (OWN_STYLE.test(paragraph.styleId ?? "")) {
+            // The file has no such style, so it has no name.
+            return withStyle(paragraph.styleId)
+          }
           if (isOurs && LETTERHEAD_STYLES.includes(style.toLowerCase())) {
-            return { ...paragraph, styleId: LETTERHEAD, styleName: LETTERHEAD }
+            return withStyle(LETTERHEAD)
           }
           const isHeading = /^heading/i.test(style)
-          const level = Math.round(
-            (Number(paragraph.indent?.start) || 0) / LIST_INDENT,
-          )
-          if (isOurs && !paragraph.numbering && level > 0) {
-            const styleId = `${IN_ITEM}${Math.min(level, ITEM_LEVELS.length)}`
-            return { ...paragraph, styleId, styleName: styleId }
-          }
           if (isHeading && paragraph.numbering) {
             // It's an item of a list, and its style is what makes it bold.
             return {
@@ -71,12 +182,13 @@ export const importFromWord = async (file: File): Promise<WordImport> => {
               styleName: null,
             }
           }
-          // Mammoth ignores alignment, so centered paragraphs get a marker.
-          return paragraph.alignment === "center" &&
-            !paragraph.numbering &&
-            !isHeading
-            ? { ...paragraph, styleId: CENTERED, styleName: CENTERED }
-            : paragraph
+          // The alignment isn't passed on, so these paragraphs get a mark.
+          const isPlain = !paragraph.numbering && !isHeading
+          return isPlain && paragraph.alignment === "center"
+            ? withStyle(CENTERED)
+            : isPlain && paragraph.alignment === LEFT_ALIGNED
+              ? withStyle(LEFT_ALIGNED)
+              : paragraph
         })(document)
       },
     } as any,
@@ -84,29 +196,16 @@ export const importFromWord = async (file: File): Promise<WordImport> => {
 
   const body = new DOMParser().parseFromString(value, "text/html").body
 
-  // Word only indents them, and here they're a part of the item, which also
-  // keeps the numbers of the items after them.
-  for (const level of ITEM_LEVELS) {
-    body.querySelectorAll(`p.${IN_ITEM}${level}`).forEach((paragraph) => {
-      const list = paragraph.previousElementSibling
-      paragraph.removeAttribute("class")
-      if (!list?.matches("ol, ul")) {
-        return
-      }
-      let item = list.lastElementChild!
-      for (let i = 1; i < level; i++) {
-        item =
-          item.querySelector(":scope > ol:last-child, :scope > ul:last-child")
-            ?.lastElementChild ?? item
-      }
-      const next = paragraph.nextElementSibling
-      item.append(paragraph)
-      if (next?.tagName === list.tagName) {
-        list.append(...next.children)
-        next.remove()
-      }
-    })
-  }
+  nestItemContents(body)
+  body.querySelectorAll(`p.${LIST_BREAK}`).forEach((mark) => {
+    const list = mark.nextElementSibling
+    const start = Number(mark.textContent)
+    if (list?.tagName === "OL" && start > 1) {
+      list.setAttribute("start", String(start))
+    }
+    mark.remove()
+  })
+  const properties = asLetter ? takeProperties(body) : {}
   body.querySelectorAll(`p.${LETTERHEAD}`).forEach((p) => p.remove())
 
   // The documents have no headings or header cells, only bold text.
@@ -128,13 +227,22 @@ export const importFromWord = async (file: File): Promise<WordImport> => {
     cell.append(...header.childNodes)
     header.replaceWith(cell)
   })
-  body.querySelectorAll<HTMLElement>(`p.${CENTERED}`).forEach((paragraph) => {
-    paragraph.removeAttribute("class")
-    paragraph.style.textAlign = "center"
-  })
-  // Bookmarks and footnote references lead nowhere outside of Word.
+  for (const [style, alignment] of [
+    [CENTERED, "center"],
+    [LEFT_ALIGNED, "left"],
+  ]) {
+    body.querySelectorAll<HTMLElement>(`p.${style}`).forEach((paragraph) => {
+      paragraph.removeAttribute("class")
+      paragraph.style.textAlign = alignment
+    })
+  }
+  // Bookmarks and the ways back from footnotes lead nowhere outside of Word.
   body.querySelectorAll("a:not([href]), a[href^='#']").forEach((anchor) => {
-    anchor.replaceWith(...anchor.childNodes)
+    if (anchor.textContent?.trim() === "↑") {
+      anchor.remove()
+    } else {
+      anchor.replaceWith(...anchor.childNodes)
+    }
   })
 
   let skippedImages = 0
@@ -147,6 +255,9 @@ export const importFromWord = async (file: File): Promise<WordImport> => {
           throw new Error(`Unsupported image type ${type}`)
         }
         image.src = src
+        if (image.alt.startsWith(WIDTH_MARK)) {
+          image.dataset.width = image.alt.slice(WIDTH_MARK.length)
+        }
         // The alt text is used as the image's file name when compiling.
         image.alt = `word-${crypto.randomUUID()}.${TYPE_TO_EXTENSION[type]}`
       } catch (e) {
@@ -173,7 +284,7 @@ export const importFromWord = async (file: File): Promise<WordImport> => {
     }
   })
 
-  return { html: body.innerHTML, skippedImages }
+  return { html: body.innerHTML, skippedImages, properties }
 }
 
 export const htmlToEditorContent = (html: string): JSONContent => {

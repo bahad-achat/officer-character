@@ -40,6 +40,7 @@
     "docx": "^9.18.0",
     "firebase": "^10.14.1",
     "jewish-date": "^2.0.20",
+    "jszip": "^3.10.1",
     "leaflet": "^1.9.4",
     "leaflet-image": "^0.4.0",
     "leaflet.bigimage": "^1.0.1",

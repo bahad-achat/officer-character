@@ -68,6 +68,9 @@ import {
   movePart,
 } from "../documentParts"
 import Icon from "./Icon"
+import { defer } from "../deferred"
+import { loadSnapshot, PageSnapshot, saveSnapshot } from "../previewCache"
+import { TEMPLATES } from "../templates"
 import PageEditor, { PageEditing } from "./PageEditor"
 import PageTextEditor, {
   EditingStart,
@@ -517,17 +520,21 @@ const SharedShapes = memo(({ shared }: { shared: string }) => (
 const MAX_LINE_DISTANCE = 1.5
 
 const MIN_ZOOM = 20
+const SNAPSHOT_DELAY_MS = 1500
 const MAX_ZOOM = 300
 
 // These are chosen from a list, and not typed on the page.
 const CHOSEN_KINDS = ["to", "da", "date", "secretness"]
 
 const Preview = ({
+  name,
   parameters,
   pageOnly,
   scroller,
   ...editing
 }: {
+  // The name that the document is saved with.
+  name: string
   parameters: TemplateParameter[]
   // Whether there is no form next to the page.
   pageOnly: boolean
@@ -592,6 +599,28 @@ const Preview = ({
     document,
     typing !== undefined,
   )
+  const [snapshot, setSnapshot] = useState<PageSnapshot>()
+  useEffect(() => {
+    let isCurrent = true
+    loadSnapshot(name, document.modificationDate).then(
+      (snapshot) => isCurrent && setSnapshot(snapshot),
+    )
+    return () => {
+      isCurrent = false
+    }
+  }, [name])
+  // Kept a moment after the page is drawn, and not on every letter.
+  useEffect(() => {
+    if (preview) {
+      const { source, pages, shared } = preview
+      defer(
+        "snapshot",
+        () => saveSnapshot(name, source.modificationDate, pages, shared),
+        SNAPSHOT_DELAY_MS,
+      )
+    }
+  }, [preview])
+
   const stream = useMemo(() => buildStream(preview?.pages ?? []), [preview])
   const fresh = preview?.source === drawn
   const starts = useMemo(
@@ -1837,7 +1866,9 @@ const Preview = ({
         </div>
         <span
           className="preview-status"
-          data-visible={(updating && preview !== undefined) || undefined}
+          data-visible={
+            (updating && (preview ?? snapshot) !== undefined) || undefined
+          }
           role="status"
         >
           מתעדכן
@@ -1932,12 +1963,13 @@ const Preview = ({
           <ActionIcon
             onClick={() => changeZoom(-10)}
             disabled={zoom <= MIN_ZOOM}
+            className="zoom-control"
             aria-label="הקטנת התצוגה"
           >
             <Icon icon="minus" />
           </ActionIcon>
           <button
-            className="preview-zoom"
+            className="preview-zoom zoom-control"
             onClick={() => setZoom(100)}
             title="חזרה לגודל רגיל"
           >
@@ -1946,6 +1978,7 @@ const Preview = ({
           <ActionIcon
             onClick={() => changeZoom(10)}
             disabled={zoom >= MAX_ZOOM}
+            className="zoom-control"
             aria-label="הגדלת התצוגה"
           >
             <Icon icon="plus" />
@@ -2046,13 +2079,33 @@ const Preview = ({
               />
             )}
           </>
+        ) : snapshot ? (
+          // How it looked the last time, until it's drawn again.
+          <>
+            <SharedShapes shared={snapshot.shared} />
+            {snapshot.pages.map((page, index) => (
+              <div key={index} className="preview-sheet">
+                <div
+                  className="preview-page preview-snapshot"
+                  style={{ aspectRatio: `${page.width} / ${page.height}` }}
+                >
+                  <PageContent page={page} />
+                </div>
+              </div>
+            ))}
+          </>
         ) : (
           <div
             className="preview-page preview-loading"
             style={{ aspectRatio: "596 / 842" }}
           >
-            <Loader size="sm" />
-            התצוגה המקדימה בהכנה
+            {TEMPLATES[document.type] && (
+              <img src={`/templates/${document.type}.webp`} alt="" />
+            )}
+            <span>
+              <Loader size="xs" />
+              הדף בהכנה
+            </span>
           </div>
         )}
       </div>

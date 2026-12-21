@@ -451,6 +451,16 @@ button.template {
     transform 150ms var(--ease-out);
 }
 
+/* A few lines of a page, until its picture arrives. */
+.template-page:has(img) {
+  background:
+    linear-gradient(#eceef1, #eceef1) 50% 12% / 36% 2.5% no-repeat,
+    linear-gradient(#eceef1, #eceef1) 86% 26% / 62% 2% no-repeat,
+    linear-gradient(#eceef1, #eceef1) 80% 33% / 70% 2% no-repeat,
+    linear-gradient(#eceef1, #eceef1) 90% 40% / 48% 2% no-repeat,
+    #fff;
+}
+
 .template-page img {
   display: block;
   width: 100%;
@@ -1644,13 +1654,42 @@ button.template:focus-visible {
   height: 100%;
 }
 
+/* The last look of the page can't be written on yet. */
+.preview-snapshot {
+  cursor: progress;
+}
+
+/* Until the page is drawn, it shows how its kind of document looks. */
 .preview-loading {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+}
+
+.preview-loading img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+  opacity: 0.35;
+  filter: blur(1px);
+}
+
+.preview-loading span {
+  position: relative;
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 12px;
+  gap: 8px;
+  margin-top: 28%;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
   color: #5c5c5c;
-  font-size: 14px;
+  font-size: 13px;
 }
 
 @media (hover: hover) {
@@ -1809,9 +1848,23 @@ button.template:focus-visible {
     display: flex;
   }
 
-  /* There is no room for both, and two fingers change the size as well. */
-  .page-ribbon:has(.ribbon-item-tools) .preview-tools {
+  /* Two fingers change the size, like in any app. A row of its own for saying
+     that the page is being drawn would move everything. */
+  .zoom-control,
+  .preview-status {
     display: none;
+  }
+
+  /* While writing, the page gets the room, and only the tools for the text and
+     for its row stay. */
+  .page-ribbon:has(.ribbon-item-tools) .preview-tools,
+  .page-ribbon:has(.ribbon-tools:not([data-disabled]))
+    :is(.empty-fields, .ribbon-add-part, .preview-tools) {
+    display: none;
+  }
+
+  .preview-tools {
+    margin-inline-start: auto;
   }
 
   .form-ribbon {

@@ -78,6 +78,8 @@ interface BlockContext {
   enumDepth: number
   listDepth: number
   enumItem?: EnumItem
+  // Stays on inside of a table, where the levels start again.
+  isInItem?: boolean
   // Without one, the paragraph has the alignment of its style.
   alignment?: Alignment
   // The style of regular paragraphs.
@@ -472,9 +474,16 @@ class WordConverter {
     })
   }
 
-  /** The numbers of a new list. */
-  newNumbering(level: number, start: number): Marker {
-    if (level === 0 && start === 1) {
+  /**
+   * The numbers of a new list.
+   *
+   * @param isInItem whether the list is inside an item of another list. Lists
+   * that are defined together count together in Word, so one that starts again
+   * inside an item, like in a table, would change the next number of the list
+   * around it.
+   */
+  newNumbering(level: number, start: number, isInItem: boolean): Marker {
+    if (level === 0 && start === 1 && !isInItem) {
       return { reference: "numbers", level, instance: this.instances++ }
     }
     const reference = `numbers-${this.numbering.length}`
@@ -492,7 +501,7 @@ class WordConverter {
       marker = { ...parent.marker, level }
       parent.nestedUsed = true
     } else {
-      marker = this.newNumbering(level, start)
+      marker = this.newNumbering(level, start, context.isInItem ?? false)
     }
 
     return items.flatMap((item) => {
@@ -505,6 +514,7 @@ class WordConverter {
           width: context.width - LIST_INDENT,
           enumDepth: context.enumDepth + 1,
           enumItem: { marker, nestedUsed: false },
+          isInItem: true,
         },
         marker,
         isSectionTitle(children) ? level + 1 : undefined,

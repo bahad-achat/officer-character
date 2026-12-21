@@ -180,8 +180,10 @@ export const tiptapToTypst = (d: JSONContent): string => {
   }
 
   if (d.type === "orderedList") {
+    const start = Number(d.attrs?.start ?? 1)
     return (
       "#enum(" +
+      (start > 1 ? `start: ${start}, ` : "") +
       d.content?.map(
         (child) =>
           `enum.item[${child.content?.map(tiptapToTypst).join("\n\n")}]`,

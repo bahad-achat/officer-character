@@ -59,7 +59,7 @@ const StartRow = ({ documents }: { documents: OCDocuments }) => {
           className="template template-choice"
           onClick={() => openNewDocument({ type })}
         >
-          <TemplatePage type={type} />
+          <TemplatePage type={type} eager />
           <span className="template-name">{templates[type].name}</span>
         </button>
       ))}
@@ -131,7 +131,9 @@ const DocumentsPage = () => {
   const importWordDocument = async (file: File) => {
     try {
       const { importFromWord, htmlToEditorContent } = await loadWordImport()
-      const { html, skippedImages } = await importFromWord(file)
+      const { html, skippedImages, properties } = await importFromWord(file, {
+        asLetter: true,
+      })
       const content = JSON.stringify(htmlToEditorContent(html))
 
       const baseName = file.name.split(".").slice(0, -1).join(".")
@@ -145,6 +147,7 @@ const DocumentsPage = () => {
         [name]: {
           type: "work",
           modificationDate: new Date().toISOString(),
+          ...properties,
           parameters: { content },
         },
       }))

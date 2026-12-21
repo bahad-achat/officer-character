@@ -41,6 +41,7 @@ import {
 import { OCDocument, OCDocuments } from "../models"
 import { flushDeferred } from "../deferred"
 import { setIn } from "../pageFields"
+import { deleteSnapshot } from "../previewCache"
 import { isKeptInGoogle, useOpenDocument } from "../sync/state"
 import { addFirstItems } from "../pageItems"
 import { getTemplates, getTemplatesByGroup } from "../templateRegistry"
@@ -83,6 +84,7 @@ const RenameDocumentModal = ({ documentName }: { documentName: string }) => {
     }
     delete newDocuments[documentName]
     setDocuments(newDocuments)
+    deleteSnapshot(documentName)
     navigate(`/documents/${encodeURIComponent(name)}`)
     modals.closeAll()
   }
@@ -126,12 +128,6 @@ const MissingSetting = ({ children }: { children: ReactNode }) => (
 )
 
 const DocumentEditor = ({ documentName }: { documentName: string }) => {
-  const [initializingTypst, setInitializingTypst] = useState(
-    window.typstCompiler === undefined,
-  )
-  useEffect(() => {
-    typstReady.then(() => setInitializingTypst(false))
-  }, [])
   const [exporting, setExporting] = useState<"pdf" | "word">()
   const [documents, setDocuments] = useLocalStorage<OCDocuments>({
     key: "Documents",
@@ -179,9 +175,13 @@ const DocumentEditor = ({ documentName }: { documentName: string }) => {
     key: "Editor View",
     defaultValue: "both",
   })
-  // Small screens only have room for one of them.
-  const view =
-    !showPreview || (isSmall && savedView === "both") ? "form" : savedView
+  // Small screens only have room for one of them, and like any word processor
+  // they open on the page.
+  const view = !showPreview
+    ? "form"
+    : isSmall && savedView === "both"
+      ? "page"
+      : savedView
   const previewColumn = useRef<HTMLDivElement>(null)
 
   const templates = useMemo(getTemplates, [])
@@ -294,6 +294,7 @@ const DocumentEditor = ({ documentName }: { documentName: string }) => {
   const exportPdf = async () => {
     setExporting("pdf")
     try {
+      await typstReady
       const pdf = await compilePdf(latestDocuments.current[documentName])
       if (pdf) {
         downloadBlob(
@@ -309,6 +310,7 @@ const DocumentEditor = ({ documentName }: { documentName: string }) => {
   const exportWord = async () => {
     setExporting("word")
     try {
+      await typstReady
       const { exportToWord } = await loadWordExport()
       const blob = await exportToWord(latestDocuments.current[documentName])
       if (blob) {
@@ -357,6 +359,7 @@ const DocumentEditor = ({ documentName }: { documentName: string }) => {
         const newDocuments = { ...latestDocuments.current }
         delete newDocuments[documentName]
         setDocuments(newDocuments)
+        deleteSnapshot(documentName)
       },
     })
 
@@ -396,7 +399,7 @@ const DocumentEditor = ({ documentName }: { documentName: string }) => {
         <div className="editor-actions">
           <Button
             onClick={exportPdf}
-            loading={initializingTypst || exporting === "pdf"}
+            loading={exporting === "pdf"}
             leftSection={<Icon icon="download" />}
             title="הורדת המסמך כ-PDF"
           >
@@ -405,7 +408,7 @@ const DocumentEditor = ({ documentName }: { documentName: string }) => {
           <Button
             variant="default"
             onClick={exportWord}
-            loading={initializingTypst || exporting === "word"}
+            loading={exporting === "word"}
             leftSection={<Icon icon="file-word" />}
             title="הורדת המסמך כקובץ Word שאפשר לערוך. העיצוב עשוי להיות מעט שונה מה-PDF"
           >
@@ -621,6 +624,7 @@ const DocumentEditor = ({ documentName }: { documentName: string }) => {
         {showPreview && (
           <div className="editor-column editor-preview" ref={previewColumn}>
             <Preview
+              name={documentName}
               document={document}
               parameters={templateParameters}
               pageOnly={view === "page"}
