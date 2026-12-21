@@ -15,6 +15,7 @@ import {
 import { RECIPIENT_STYLE_NAME, SENDER_STYLE_NAME } from "./styles"
 import { TYPE_TO_EXTENSION } from "../typst"
 import { ENGLISH_MONTHS } from "../utilities"
+import type { OCDocument } from "../models"
 import { getDateParts } from "../dates"
 
 const CENTERED = "oc-centered"
@@ -63,6 +64,8 @@ export interface WordImport {
   html: string
   skippedImages: number
   properties: LetterProperties
+  // The document that the site made the file from, if it wasn't changed since.
+  original?: OCDocument
 }
 
 /** Reads a date that the site wrote, with the Hebrew date that is next to it. */
@@ -140,8 +143,9 @@ export const importFromWord = async (
   { asLetter = false } = {},
 ): Promise<WordImport> => {
   let isOurs = false
+  const prepared = await prepareWordFile(await file.arrayBuffer())
   const { value } = await mammoth.convertToHtml(
-    { arrayBuffer: await prepareWordFile(await file.arrayBuffer()) },
+    { arrayBuffer: prepared.file },
     {
       styleMap: [
         "u => u",
@@ -284,7 +288,12 @@ export const importFromWord = async (
     }
   })
 
-  return { html: body.innerHTML, skippedImages, properties }
+  return {
+    html: body.innerHTML,
+    skippedImages,
+    properties,
+    original: prepared.original,
+  }
 }
 
 export const htmlToEditorContent = (html: string): JSONContent => {

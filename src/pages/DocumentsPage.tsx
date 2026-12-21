@@ -131,10 +131,22 @@ const DocumentsPage = () => {
   const importWordDocument = async (file: File) => {
     try {
       const { importFromWord, htmlToEditorContent } = await loadWordImport()
-      const { html, skippedImages, properties } = await importFromWord(file, {
-        asLetter: true,
-      })
-      const content = JSON.stringify(htmlToEditorContent(html))
+      const { html, skippedImages, properties, original } =
+        await importFromWord(file, { asLetter: true })
+      const modificationDate = new Date().toISOString()
+      // A file that the site made, and wasn't changed since, is the document
+      // that it was made from. Any other one is a text.
+      const document: OCDocument =
+        original && getTemplates()[original.type]
+          ? { ...original, modificationDate }
+          : {
+              type: "work",
+              modificationDate,
+              ...properties,
+              parameters: {
+                content: JSON.stringify(htmlToEditorContent(html)),
+              },
+            }
 
       const baseName = file.name.split(".").slice(0, -1).join(".")
       const existing = getLocalStorage<OCDocuments>("Documents")
@@ -142,15 +154,7 @@ const DocumentsPage = () => {
       for (let i = 2; existing[name] !== undefined; i++) {
         name = `${baseName} (${i})`
       }
-      setDocuments((d) => ({
-        ...d,
-        [name]: {
-          type: "work",
-          modificationDate: new Date().toISOString(),
-          ...properties,
-          parameters: { content },
-        },
-      }))
+      setDocuments((d) => ({ ...d, [name]: document }))
       showSkippedImages(skippedImages)
       return name
     } catch (e) {

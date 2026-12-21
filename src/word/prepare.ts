@@ -1,4 +1,6 @@
 import JSZip from "jszip"
+import type { OCDocument } from "../models"
+import { readOriginal } from "./original"
 
 /**
  * Writes into a Word file what the library that reads it ignores, in a way that
@@ -379,16 +381,23 @@ const prepareDocument = (
   }
 }
 
-/** @returns the file, or the same one when it isn't built as expected */
+export interface PreparedFile {
+  file: ArrayBuffer
+  // The document that the site made the file from, if it's still the same.
+  original?: OCDocument
+}
+
+/** @returns the same file when it isn't built as expected */
 export const prepareWordFile = async (
   file: ArrayBuffer,
-): Promise<ArrayBuffer> => {
+): Promise<PreparedFile> => {
   try {
     const zip = await JSZip.loadAsync(file)
+    const original = await readOriginal(zip).catch(() => undefined)
     const path = "word/document.xml"
     const document = await parse(zip, path)
     if (!document || document.getElementsByTagName("parsererror").length > 0) {
-      return file
+      return { file, original }
     }
     prepareDocument(
       document,
@@ -396,9 +405,9 @@ export const prepareWordFile = async (
       readNumbering(await parse(zip, "word/numbering.xml")),
     )
     zip.file(path, new XMLSerializer().serializeToString(document))
-    return await zip.generateAsync({ type: "arraybuffer" })
+    return { file: await zip.generateAsync({ type: "arraybuffer" }), original }
   } catch (e) {
     console.warn("Failed to prepare a Word file", e)
-    return file
+    return { file }
   }
 }

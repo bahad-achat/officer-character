@@ -33,7 +33,9 @@ import {
   WidthType,
 } from "docx"
 import { OCDocument } from "../models"
+import { getTemplates } from "../templateRegistry"
 import { PreparedDocument, queryWordContent } from "../typst"
+import { attachOriginal } from "./original"
 import { getWordStyles, LIST_INDENT, STYLES } from "./styles"
 
 // Typst serializes its content tree as plain JSON: every element has a "func"
@@ -1323,5 +1325,9 @@ export const exportToWord = async (
     ],
   })
   writeLikeWord(file)
-  return Packer.toBlob(file)
+  return attachOriginal(
+    await Packer.toBlob(file),
+    document,
+    getTemplates()[document.type]?.parameters ?? [],
+  )
 }
