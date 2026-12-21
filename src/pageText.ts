@@ -14,20 +14,64 @@ import type { PreviewPage } from "./typstClient"
 
 /** The text of every run of letters on a page, in the order they're drawn. */
 const runTexts = new WeakMap<PreviewPage, string[]>()
+const ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: "\u00a0",
+}
+
+const decode = (text: string) =>
+  text.includes("&")
+    ? text.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (all, name: string) =>
+        name[0] !== "#"
+          ? (ENTITIES[name] ?? all)
+          : String.fromCodePoint(
+              name[1] === "x" || name[1] === "X"
+                ? parseInt(name.slice(2), 16)
+                : parseInt(name.slice(1), 10),
+            ),
+      )
+    : text
+
+const RUN = 'class="typst-text"'
+const RUN_TEXT = 'class="tsel"'
+
+/**
+ * Reads the texts from the page as it came from the compiler, which is much
+ * faster than parsing it: every run has its text in a "tsel" element.
+ */
 export const getRunTexts = (page: PreviewPage) => {
   let texts = runTexts.get(page)
   if (!texts) {
-    const parsed = new DOMParser().parseFromString(
-      `<svg>${page.svg}</svg>`,
-      "text/html",
-    )
-    texts = [...parsed.querySelectorAll(".typst-text")].map(
-      (run) => run.querySelector(".tsel")?.textContent ?? "",
-    )
+    texts = []
+    const { svg } = page
+    let at = svg.indexOf(RUN)
+    while (at !== -1) {
+      const next = svg.indexOf(RUN, at + RUN.length)
+      const text = svg.indexOf(RUN_TEXT, at)
+      if (text !== -1 && (next === -1 || text < next)) {
+        const start = svg.indexOf(">", text) + 1
+        texts.push(decode(svg.slice(start, svg.indexOf("<", start))))
+      } else {
+        texts.push("")
+      }
+      at = next
+    }
     runTexts.set(page, texts)
   }
   return texts
 }
+
+/** The same as getRunTexts, the slow way, to check it. */
+export const parseRunTexts = (page: PreviewPage) =>
+  [
+    ...new DOMParser()
+      .parseFromString(`<svg>${page.svg}</svg>`, "text/html")
+      .querySelectorAll(".typst-text"),
+  ].map((run) => run.querySelector(".tsel")?.textContent ?? "")
 
 /** All the letters of all the pages, without spaces. */
 export interface PageStream {

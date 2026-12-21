@@ -122,7 +122,17 @@ export const useLocalStorage = <T>({
 
     if (saveDelay !== undefined) {
       setValue(newValue)
-      defer(saveTask(key), () => save(JSON.stringify(newValue)), saveDelay)
+      defer(
+        saveTask(key),
+        () => {
+          try {
+            save(JSON.stringify(newValue))
+          } catch (ignored) {
+            // The person was told, and the change is kept in the page.
+          }
+        },
+        saveDelay,
+      )
       return
     }
 
