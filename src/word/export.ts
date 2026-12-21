@@ -485,6 +485,8 @@ class WordConverter {
   enumBlocks(items: TypstNode[], start: number, context: BlockContext) {
     const level = Math.min(context.enumDepth, MAX_LEVEL)
     const parent = context.enumItem
+    // A list also continues another one by the number of its first item.
+    start = items[0]?.number ?? start
     let marker: Marker
     if (parent && !parent.nestedUsed && start === 1) {
       marker = { ...parent.marker, level }

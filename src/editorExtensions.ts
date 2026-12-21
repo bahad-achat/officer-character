@@ -1,6 +1,12 @@
 import { Plugin, Selection } from "@tiptap/pm/state"
 import type { Editor } from "@tiptap/react"
-import { embedImages, getImageFiles, insertImages, getFileName } from "./images"
+import {
+  embedImages,
+  getImageFiles,
+  insertImages,
+  getFileName,
+  getLinkedImages,
+} from "./images"
 import { Link } from "@mantine/tiptap"
 import Highlight from "@tiptap/extension-highlight"
 import Image from "@tiptap/extension-image"
@@ -49,18 +55,19 @@ const DocumentImage = Image.extend({
     return [
       new Plugin({
         props: {
-          handlePaste: (_, event, slice) => {
+          handlePaste: (view, event, slice) => {
             if (insert(event, event.clipboardData)) {
               return true
             }
-            let hasLinks = false
-            slice.content.descendants((node) => {
-              hasLinks ||=
-                node.type.name === "image" &&
-                !node.attrs.src?.startsWith("data:")
-            })
-            if (hasLinks) {
-              setTimeout(() => embedImages(editor as Editor))
+            // Older pictures of the document aren't touched.
+            const before = getLinkedImages(view.state.doc)
+            const added = new Set(
+              [...getLinkedImages(slice.content)].filter(
+                (src) => !before.has(src),
+              ),
+            )
+            if (added.size > 0) {
+              setTimeout(() => embedImages(editor as Editor, added))
             }
             return false
           },

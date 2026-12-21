@@ -1,24 +1,10 @@
-import { Button, ButtonGroup, Loader, Switch, Tooltip } from "@mantine/core"
+import { Button, Switch } from "@mantine/core"
 import Container from "../components/Container"
 import Icon from "../components/Icon"
 import { getLocalStorage, setLocalStorage, useLocalStorage } from "../hooks"
-import { useCurrentUser } from "../useCurrentUser"
-import { GoogleAuthProvider, signInWithPopup, signOut } from "firebase/auth"
-import { auth } from "../firebase"
-import { downloadFromGoogle, saveToGoogle, SyncError } from "../googleSync"
-import { useEffect, useState } from "react"
-import {
-  setAutoSync,
-  setSigningIn,
-  startAutoSync,
-  syncNow,
-  useSyncStatus,
-} from "../autoSync"
+import GoogleSync from "../components/GoogleSync"
 import OldSiteLink from "../components/OldSiteLink"
-import { OtherDocumentsQuestion } from "../components/SyncStatus"
-import { formatRelativeDate } from "../relativeDate"
 import { getLocalStorageCopy, setLocalStorageCopy } from "../utilities"
-import { showFailureMessage, showSuccessMessage } from "../ui-utilities"
 import { Dropzone } from "@mantine/dropzone"
 import { modals } from "@mantine/modals"
 import SettingsEditor from "../components/SettingsEditor"
@@ -53,68 +39,6 @@ export interface Settings {
   signatureExtension?: string
 }
 
-const google = new GoogleAuthProvider()
-
-/** Asks what to do with documents that are only in Google, or newer there. */
-const askAboutUnseen = (names: string[]) =>
-  new Promise<boolean | undefined>((resolve) => {
-    const shown = names.slice(0, 5)
-    modals.openConfirmModal({
-      title: "ב-Google יש מסמכים שלא נמצאים כאן",
-      children: (
-        <>
-          <p>שמירה עכשיו תמחק אותם משם. לצרף אותם קודם למסמכים שכאן?</p>
-          <ul>
-            {shown.map((name) => (
-              <li key={name}>{name}</li>
-            ))}
-            {names.length > shown.length && (
-              <li>ועוד {names.length - shown.length}</li>
-            )}
-          </ul>
-        </>
-      ),
-      labels: { confirm: "צירוף ושמירה", cancel: "מחיקה מ-Google" },
-      cancelProps: { color: "red", variant: "subtle" },
-      onConfirm: () => resolve(true),
-      onCancel: () => resolve(false),
-      // Closing the dialog without choosing changes nothing.
-      onClose: () => setTimeout(() => resolve(undefined)),
-    })
-  })
-
-const showSyncFailure = (e: unknown) => {
-  console.error("Failed to sync with Google", e)
-  showFailureMessage(
-    e instanceof SyncError
-      ? e.message
-      : "הסנכרון עם Google נכשל, אנא נסו שנית.",
-  )
-}
-
-const signIn = async () => {
-  setSigningIn()
-  try {
-    await signInWithPopup(auth, google)
-  } catch (e) {
-    const code = (e as { code?: string }).code
-    if (
-      code === "auth/popup-closed-by-user" ||
-      code === "auth/cancelled-popup-request"
-    ) {
-      return
-    }
-    console.error("Failed to sign in", e)
-    showFailureMessage(
-      code === "auth/popup-blocked"
-        ? "הדפדפן חסם את חלון ההתחברות. אפשרו חלונות קופצים לאתר הזה ונסו שנית."
-        : code === "auth/network-request-failed"
-          ? "אין חיבור לשרתים של Google."
-          : "ההתחברות ל-Google נכשלה, אנא נסו שנית.",
-    )
-  }
-}
-
 const SettingsPage = () => {
   const [settings, setSettings] = useLocalStorage<Settings>({
     key: "Settings",
@@ -128,48 +52,6 @@ const SettingsPage = () => {
     key: "Show Preview",
     defaultValue: true,
   })
-  const [currentUser, loadingCurrentUser] = useCurrentUser()
-  const sync = useSyncStatus()
-  const autoSync = sync.state !== "off"
-  useEffect(() => {
-    startAutoSync().catch((e) => console.error("Failed to start syncing", e))
-  }, [])
-  const [uploading, setUploading] = useState(false)
-  const [downloading, setDownloading] = useState(false)
-
-  const save = async () => {
-    setUploading(true)
-    try {
-      if (await saveToGoogle(currentUser!, settings, askAboutUnseen)) {
-        showSuccessMessage("המידע בגוגל מעודכן כעת.")
-      }
-    } catch (e) {
-      showSyncFailure(e)
-    } finally {
-      setUploading(false)
-    }
-  }
-
-  const load = async () => {
-    setDownloading(true)
-    try {
-      const { copies, ...result } = await downloadFromGoogle(
-        currentUser!,
-        settings,
-      )
-      setSettings(result.settings)
-      showSuccessMessage(
-        copies.length === 0
-          ? "המסמכים מגוגל נמצאים כעת."
-          : `המסמכים מגוגל נמצאים כעת. ${copies.length === 1 ? "מסמך אחד השתנה" : `${copies.length} מסמכים השתנו`} גם כאן וגם בגוגל, ושתי הגרסאות נשמרו: ${copies.join(", ")}`,
-      )
-    } catch (e) {
-      showSyncFailure(e)
-    } finally {
-      setDownloading(false)
-    }
-  }
-
   return (
     <Container>
       <div className="page-header">
@@ -189,92 +71,7 @@ const SettingsPage = () => {
         onChange={(e) => setShowPreview(e.currentTarget.checked)}
       />
 
-      {!offline && <h3 className="group-title">סנכרון</h3>}
-      {loadingCurrentUser && <Loader />}
-      {!loadingCurrentUser && !currentUser && !offline && (
-        <>
-          <Button
-            fullWidth
-            variant="default"
-            leftSection={<Icon icon="google" />}
-            mt="xs"
-            onClick={signIn}
-          >
-            התחברות עם Google
-          </Button>
-          <p className="sync-note">
-            אחרי ההתחברות המסמכים נשמרים בחשבון מעצמם, ומגיעים לכל מכשיר שמחובר
-            אליו. הם נשמרים בלי הצפנה, ולכן מסמכים ברמת סיווג &quot;שמור&quot;
-            לא נשלחים. אפשר לכבות את הסנכרון, או לבחור מסמכים שלא יישמרו.
-          </p>
-        </>
-      )}
-      {!loadingCurrentUser && currentUser && !offline && (
-        <>
-          {sync.state === "asking" ? (
-            <OtherDocumentsQuestion />
-          ) : (
-            <Switch
-              mt="xs"
-              mb="md"
-              label="סנכרון אוטומטי"
-              description={
-                autoSync
-                  ? (sync.message ??
-                    (sync.time
-                      ? `סונכרן ${formatRelativeDate(new Date(sync.time))}. המסמכים מגיעים לכל מכשיר שמחובר לחשבון.`
-                      : "המסמכים נשמרים ב-Google ומגיעים לכל מכשיר שמחובר לחשבון."))
-                  : "כבוי. המסמכים נשמרים רק בדפדפן הזה, אלא אם שומרים אותם כאן."
-              }
-              checked={autoSync}
-              onChange={(e) => setAutoSync(e.currentTarget.checked)}
-            />
-          )}
-          <ButtonGroup orientation="vertical" mt="xs" mb="md">
-            {autoSync && sync.state !== "asking" && (
-              <Button
-                variant="default"
-                loading={sync.state === "syncing"}
-                leftSection={<Icon icon="rotate" />}
-                onClick={syncNow}
-              >
-                סנכרון עכשיו
-              </Button>
-            )}
-            {!autoSync && (
-              <>
-                <Tooltip label="שומר את כל המסמכים בצורה לא מוצפנת בשרתים של גוגל, במקום מה ששמור שם כרגע. משתמשים אחרים לא יכולים לראות את המסמכים. בנוסף שומר את ההגדרות. החתימה לא נשמרת בשרת.">
-                  <Button
-                    variant="default"
-                    loading={uploading}
-                    leftSection={<Icon icon="floppy-disk" />}
-                    onClick={save}
-                  >
-                    שמירה ב-Google
-                  </Button>
-                </Tooltip>
-                <Tooltip label="מוסיף את כל המסמכים שנשמרו במשתמש גוגל ומעדכן את ההגדרות. מסמך שהשתנה גם כאן וגם שם נשמר פעמיים.">
-                  <Button
-                    variant="default"
-                    leftSection={<Icon icon="rotate" />}
-                    loading={downloading}
-                    onClick={load}
-                  >
-                    הורדה מ-Google
-                  </Button>
-                </Tooltip>
-              </>
-            )}
-            <Button
-              variant="default"
-              leftSection={<Icon icon="right-from-bracket" />}
-              onClick={() => signOut(auth)}
-            >
-              התנתקות
-            </Button>
-          </ButtonGroup>
-        </>
-      )}
+      {!offline && <GoogleSync />}
       <h3 className="group-title">כלים למפתחים</h3>
       <Button.Group orientation="vertical" my="xs">
         <Button

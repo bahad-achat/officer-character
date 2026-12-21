@@ -977,7 +977,7 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
           select(from, to)
         } else if (mode === "paragraph") {
           const from = text.lastIndexOf("\n", current.offsets[letter]) + 1
-          let to = text.indexOf("\n", current.offsets[letter])
+          const to = text.indexOf("\n", current.offsets[letter])
           select(from, to === -1 ? text.length : to)
         } else {
           select(offset, offset)

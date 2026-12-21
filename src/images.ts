@@ -1,3 +1,4 @@
+import type { Fragment, Node } from "@tiptap/pm/model"
 import type { Editor, JSONContent } from "@tiptap/react"
 import { showFailureMessage } from "./ui-utilities"
 
@@ -179,17 +180,24 @@ export const insertImages = async (editor: Editor, files: Blob[]) => {
   editor.view.focus()
 }
 
-/**
- * Pictures that were pasted together with text may still be on another site,
- * so they're brought into the document. Those that can't be are removed.
- */
-export const embedImages = async (editor: Editor) => {
+/** Pictures that are only an address in another site. */
+export const getLinkedImages = (content: Node | Fragment) => {
   const sources = new Set<string>()
-  editor.state.doc.descendants((node) => {
+  content.descendants((node) => {
     if (node.type.name === "image" && !node.attrs.src?.startsWith("data:")) {
       sources.add(node.attrs.src ?? "")
     }
   })
+  return sources
+}
+
+/**
+ * Pictures that were pasted together with text may still be on another site,
+ * so they're brought into the document. Those that can't be are removed.
+ *
+ * @param sources the pictures that were just added
+ */
+export const embedImages = async (editor: Editor, sources: Set<string>) => {
   let removed = 0
   for (const source of sources) {
     let src: string | undefined

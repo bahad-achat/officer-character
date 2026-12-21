@@ -5,12 +5,12 @@ import {
   setAutoSync,
   syncIfOld,
   useSyncStatus,
-} from "../autoSync"
+} from "../sync/autoSync"
 import { formatRelativeDate } from "../relativeDate"
 import Icon from "./Icon"
 
 const TEXTS = {
-  off: undefined,
+  idle: undefined,
   asking: undefined,
   waiting: "ממתין לסנכרון עם Google",
   syncing: "מסתנכרן עם Google",
@@ -43,12 +43,12 @@ export const OtherDocumentsQuestion = () => (
 
 /** Next to the list of documents, for those who are signed in. */
 const SyncStatus = () => {
-  const { user, state, time, message } = useSyncStatus()
+  const { user, isOn, state, time, message } = useSyncStatus()
 
   // Coming back to the list brings what was changed in other places.
   useEffect(syncIfOld, [user])
 
-  if (!user) {
+  if (!user || !isOn) {
     return null
   }
   if (state === "asking") {

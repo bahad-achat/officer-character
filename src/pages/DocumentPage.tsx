@@ -23,7 +23,7 @@ import {
   useEffect,
 } from "react"
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom"
-import { useSyncStatus } from "../autoSync"
+import { useSyncStatus } from "../sync/autoSync"
 import Icon from "../components/Icon"
 import DocumentParts from "../components/DocumentParts"
 import FormSection from "../components/FormSection"
@@ -41,7 +41,7 @@ import {
 import { OCDocument, OCDocuments } from "../models"
 import { flushDeferred } from "../deferred"
 import { setIn } from "../pageFields"
-import { isKeptInGoogle } from "../syncState"
+import { isKeptInGoogle, useOpenDocument } from "../sync/state"
 import { addFirstItems } from "../pageItems"
 import { getTemplates, getTemplatesByGroup } from "../templateRegistry"
 import {
@@ -195,7 +195,12 @@ const DocumentEditor = ({ documentName }: { documentName: string }) => {
     }))
   }, [])
 
-  const document = documents[documentName]
+  // It may be deleted while it's open, in another tab or on another computer.
+  const existing: OCDocument | undefined = documents[documentName]
+  const lastDocument = useRef(existing)
+  lastDocument.current = existing ?? lastDocument.current
+  const document = lastDocument.current!
+  useOpenDocument(documentName)
 
   // Always holds the latest documents, so that updateDocument never changes
   // and several fields can be updated before the next render.
@@ -356,7 +361,13 @@ const DocumentEditor = ({ documentName }: { documentName: string }) => {
     })
 
   const template = templates[document.type]
-  const keptInGoogle = isKeptInGoogle(document)
+  const keptInGoogle =
+    document.keepInGoogle ??
+    (isKeptInGoogle(document) && !sync.notSaved.includes(documentName))
+
+  if (!existing) {
+    return <MissingDocument name={documentName} />
+  }
 
   return (
     <div className="editor" data-view={view}>
@@ -433,7 +444,7 @@ const DocumentEditor = ({ documentName }: { documentName: string }) => {
             >
               הורדת גיבוי
             </Menu.Item>
-            {sync.user && sync.state !== "off" && (
+            {sync.user && (
               <Menu.Item
                 leftSection={<Icon icon="google" />}
                 rightSection={keptInGoogle && <Icon icon="check" size={16} />}
@@ -625,13 +636,19 @@ const DocumentEditor = ({ documentName }: { documentName: string }) => {
   )
 }
 
+const MissingDocument = ({ name }: { name: string }) => {
+  useEffect(() => {
+    showFailureMessage(`המסמך "${name}" לא קיים!`)
+  }, [name])
+  return <Navigate to="/" replace />
+}
+
 const DocumentPage = () => {
   const { document: documentName = "" } = useParams()
   const [status] = useState(() => {
     const documents = getLocalStorage<OCDocuments>("Documents")
     const document = documents[documentName]
     if (!document) {
-      showFailureMessage(`המסמך "${documentName}" לא קיים!`)
       return "missing"
     }
     // Backwards compatibility with string da's.
@@ -643,7 +660,7 @@ const DocumentPage = () => {
   })
 
   return status === "missing" ? (
-    <Navigate to="/" replace />
+    <MissingDocument name={documentName} />
   ) : (
     <DocumentEditor documentName={documentName} />
   )

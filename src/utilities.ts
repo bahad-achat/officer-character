@@ -1,3 +1,4 @@
+import { SYNC_KEY } from "./sync/state"
 import { flushDeferred } from "./deferred"
 import { setLocalStorage } from "./hooks"
 
@@ -34,7 +35,7 @@ export const shuffle = (array: any[]) => {
   // While there remain elements to shuffle...
   while (currentIndex != 0) {
     // Pick a remaining element...
-    let randomIndex = Math.floor(Math.random() * currentIndex)
+    const randomIndex = Math.floor(Math.random() * currentIndex)
     currentIndex--
 
     // And swap it with the current element.
@@ -116,6 +117,9 @@ export const setLocalStorageCopy = (data: any) => {
   flushDeferred()
   localStorage.clear()
   for (const key in data) {
-    setLocalStorage(key, JSON.parse(data[key]))
+    // Without the dates of an old sync, whatever is brought back counts as new.
+    if (key !== SYNC_KEY) {
+      setLocalStorage(key, JSON.parse(data[key]))
+    }
   }
 }

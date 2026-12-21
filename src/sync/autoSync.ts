@@ -1,7 +1,9 @@
 import { useSyncExternalStore } from "react"
-import { getLocalStorage, setLocalStorage } from "./hooks"
-import type { OCDocuments } from "./models"
-import { syncState } from "./syncState"
+import { getLocalStorage, setLocalStorage } from "../hooks"
+import type { OCDocuments } from "../models"
+import { showFailureMessage, showSuccessMessage } from "../ui-utilities"
+import type { SyncResult } from "./google"
+import { isApplyingSync } from "./state"
 
 /**
  * Keeps the documents of a person who signed in with Google synced by itself.
@@ -15,12 +17,19 @@ const MAX_WAIT_MS = DELAY_MS * 4
 
 export interface SyncStatus {
   user?: string
-  state: "off" | "waiting" | "syncing" | "synced" | "failed" | "asking"
+  // Whether it happens by itself. By hand it's always possible.
+  isOn: boolean
+  // Asking whether to add the documents of another person to this account.
+  state: "idle" | "waiting" | "syncing" | "synced" | "failed" | "asking"
   time?: number
   message?: string
+  // Documents that the person chose, here or elsewhere, not to keep in Google.
+  notSaved: string[]
 }
 
-let status: SyncStatus = { state: "off" }
+export const isAutoSyncOn = () => !getLocalStorage<boolean>(OFF_KEY, false)
+
+let status: SyncStatus = { isOn: isAutoSyncOn(), state: "idle", notSaved: [] }
 const listeners = new Set<() => void>()
 const setStatus = (changes: Partial<SyncStatus>) => {
   status = { ...status, ...changes }
@@ -36,16 +45,18 @@ export const useSyncStatus = () =>
     () => status,
   )
 
-export const isAutoSyncOn = () =>
-  !getLocalStorage<boolean>(OFF_KEY, false as any)
-
 let timer: number | undefined
 let waitingSince: number | undefined
-let running = false
-let shownTooLarge = ""
+let isRunning = false
+let hasOtherDocuments = false
+
+const cancelScheduled = () => {
+  clearTimeout(timer)
+  waitingSince = undefined
+}
 
 const schedule = (delay = DELAY_MS) => {
-  if (!status.user || !isAutoSyncOn() || status.state === "asking") {
+  if (!status.user || !status.isOn || status.state === "asking") {
     return
   }
   waitingSince ??= Date.now()
@@ -56,83 +67,88 @@ const schedule = (delay = DELAY_MS) => {
   )
 }
 
-const getOpenDocument = () => {
-  const match = /^\/documents\/([^/]+)$/.exec(window.location.pathname)
-  return match ? decodeURIComponent(match[1]) : undefined
-}
-
 /** Only one tab of the browser syncs at a time. */
-const withLock = (run: () => Promise<void>): Promise<unknown> =>
+const withLock = <T>(run: () => Promise<T>): Promise<T> =>
   navigator.locks ? navigator.locks.request("google-sync", run) : run()
+
+let shownTooLarge = ""
+const showResult = ({ copies, tooLarge }: SyncResult) => {
+  if (copies.length > 0) {
+    showSuccessMessage(
+      `נערך גם כאן וגם במכשיר אחר, ושתי הגרסאות נשמרו: ${copies.join(", ")}`,
+    )
+  }
+  if (tooLarge.length > 0 && tooLarge.join() !== shownTooLarge) {
+    showFailureMessage(
+      `אין ב-Google מספיק מקום בשביל ${tooLarge.map((name) => `"${name}"`).join(", ")}, כנראה בגלל תמונות. ${tooLarge.length === 1 ? "המסמך שמור" : "המסמכים שמורים"} רק בדפדפן הזה.`,
+    )
+  }
+  shownTooLarge = tooLarge.join()
+}
 
 export const syncNow = async () => {
   const { user } = status
-  clearTimeout(timer)
-  if (!user || running) {
+  if (!user || isRunning) {
+    return
+  }
+  if (hasOtherDocuments) {
+    setStatus({ state: "asking" })
     return
   }
   if (!navigator.onLine) {
     setStatus({ state: "waiting" })
     return
   }
-  running = true
-  waitingSince = undefined
+  cancelScheduled()
+  isRunning = true
   setStatus({ state: "syncing" })
+  const { SyncError, syncWithGoogle } = await import("./google")
+  let result: Partial<SyncStatus>
   try {
-    await withLock(async () => {
-      const { syncWithGoogle } = await import("./googleSync")
-      {
-        const { copies, tooLarge } = await syncWithGoogle(
-          user,
-          getOpenDocument(),
-        )
-        const { showFailureMessage, showSuccessMessage } = await import(
-          "./ui-utilities"
-        )
-        if (copies.length > 0) {
-          showSuccessMessage(
-            `נערך גם כאן וגם במכשיר אחר, ושתי הגרסאות נשמרו: ${copies.join(", ")}`,
-          )
-        }
-        if (tooLarge.length > 0 && tooLarge.join() !== shownTooLarge) {
-          showFailureMessage(
-            `אין ב-Google מספיק מקום בשביל ${tooLarge.map((name) => `"${name}"`).join(", ")}, כנראה בגלל תמונות. ${tooLarge.length === 1 ? "המסמך שמור" : "המסמכים שמורים"} רק בדפדפן הזה.`,
-          )
-        }
-        shownTooLarge = tooLarge.join()
-      }
-    })
-    setStatus({ state: "synced", time: Date.now(), message: undefined })
+    const synced = await withLock(() => syncWithGoogle(user))
+    showResult(synced)
+    result = {
+      state: "synced",
+      time: Date.now(),
+      message: undefined,
+      notSaved: synced.notSaved,
+    }
   } catch (e) {
     console.error("Failed to sync with Google", e)
-    const { SyncError } = await import("./googleSync")
-    setStatus({
+    result = {
       state: "failed",
       message:
         e instanceof SyncError ? e.message : "הסנכרון עם Google לא הצליח.",
-    })
-  } finally {
-    running = false
-    if (status.state === "failed" || waitingSince !== undefined) {
-      schedule(status.state === "failed" ? DELAY_MS * 4 : DELAY_MS)
     }
+  }
+  isRunning = false
+  if (status.user !== user) {
+    // Someone else signed in meanwhile, and their documents wait.
+    schedule(0)
+    return
+  }
+  setStatus(result)
+  if (result.state === "failed") {
+    schedule(DELAY_MS * 4)
+  } else if (waitingSince !== undefined) {
+    schedule()
   }
 }
 
-export const setAutoSync = (on: boolean) => {
-  setLocalStorage(OFF_KEY, !on)
-  if (on) {
-    setStatus({ state: "waiting" })
+export const setAutoSync = (isOn: boolean) => {
+  setLocalStorage(OFF_KEY, !isOn)
+  if (isOn) {
+    setStatus({ isOn, state: "waiting" })
     syncNow()
   } else {
-    clearTimeout(timer)
-    waitingSince = undefined
-    setStatus({ state: "off" })
+    cancelScheduled()
+    setStatus({ isOn, state: "idle", message: undefined })
   }
 }
 
 /** Another person's documents are in this browser, so nothing is mixed yet. */
 export const acceptOtherDocuments = () => {
+  hasOtherDocuments = false
   setStatus({ state: "waiting" })
   syncNow()
 }
@@ -141,29 +157,29 @@ const onUser = async (user: string | undefined) => {
   if (user === status.user) {
     return
   }
-  if (!user) {
-    clearTimeout(timer)
-    setStatus({ user: undefined, state: "off", time: undefined })
-    return
-  }
-  const { getSyncedUser } = await import("./googleSync")
-  const last = getSyncedUser()
-  const hasDocuments =
-    Object.keys(getLocalStorage<OCDocuments>("Documents")).length > 0
+  cancelScheduled()
   setStatus({
     user,
-    state: !isAutoSyncOn()
-      ? "off"
-      : last !== undefined && last !== user && hasDocuments
-        ? "asking"
-        : "waiting",
+    state: "idle",
+    time: undefined,
+    message: undefined,
+    notSaved: [],
   })
-  if (status.state !== "waiting") {
+  if (!user) {
+    return
+  }
+  const { getSyncedUser } = await import("./google")
+  const last = getSyncedUser()
+  hasOtherDocuments =
+    last !== undefined &&
+    last !== user &&
+    Object.keys(getLocalStorage<OCDocuments>("Documents")).length > 0
+  if (!status.isOn) {
     return
   }
   if (last === undefined && !isSigningIn) {
     // Signed in when saving was only by hand, so it doesn't come as a surprise.
-    const { showSuccessMessage } = await import("./ui-utilities")
+    setStatus({ state: "waiting" })
     showSuccessMessage(
       "מעכשיו המסמכים שלכם נשמרים ב-Google מעצמם, ומגיעים לכל מכשיר שמחובר לחשבון. אפשר לכבות את זה בהגדרות.",
     )
@@ -194,10 +210,7 @@ export const startAutoSync = async () => {
   }
   isStarted = true
   window.addEventListener("storage", (e) => {
-    if (
-      (e.key === "Documents" || e.key === "Settings") &&
-      !syncState.isApplying
-    ) {
+    if ((e.key === "Documents" || e.key === "Settings") && !isApplyingSync()) {
       schedule()
     }
   })
@@ -214,7 +227,7 @@ export const startAutoSync = async () => {
   })
   const [{ onAuthStateChanged }, { auth }] = await Promise.all([
     import("firebase/auth"),
-    import("./firebase"),
+    import("../firebase"),
   ])
   onAuthStateChanged(auth, (user) => onUser(user?.uid))
 }

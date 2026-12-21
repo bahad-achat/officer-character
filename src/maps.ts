@@ -1,6 +1,6 @@
 import * as L from "leaflet"
 import "leaflet/dist/leaflet.css"
-// @ts-ignore
+// @ts-expect-error The library has no types.
 import leafletImage from "leaflet-image"
 
 interface MapPoint {

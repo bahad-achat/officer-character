@@ -32,7 +32,7 @@ import {
 import { defer, flushDeferred } from "../deferred"
 import { isSpace } from "../pageFields"
 import { HistoryControls } from "../pageHistory"
-import { embedImages, insertImages } from "../images"
+import { embedImages, getLinkedImages, insertImages } from "../images"
 import { editorExtensions } from "../editorExtensions"
 import {
   loadWordImport,
@@ -46,8 +46,10 @@ const InsertImageModal = ({ editor }: { editor: Editor }) => {
   const [loading, setLoading] = useState(false)
   const submit = async () => {
     setLoading(true)
-    editor.chain().focus().setImage({ src: url.trim() }).run()
-    if ((await embedImages(editor)) === 0) {
+    const src = url.trim()
+    const isNew = !getLinkedImages(editor.state.doc).has(src)
+    editor.chain().focus().setImage({ src }).run()
+    if (!isNew || (await embedImages(editor, new Set([src]))) === 0) {
       modals.closeAll()
     }
     setLoading(false)

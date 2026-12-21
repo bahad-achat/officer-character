@@ -1,7 +1,7 @@
 import React from "react"
 import ReactDOM from "react-dom/client"
 import App from "./App.tsx"
-import { startAutoSyncIfUsed } from "./autoSync"
+import { startAutoSyncIfUsed } from "./sync/autoSync"
 import { initializeTypst } from "./typst"
 import { registerSW } from "virtual:pwa-register"
 

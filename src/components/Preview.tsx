@@ -1396,9 +1396,8 @@ const Preview = ({
       }
       if (hit && at && !match) {
         // The template's own text, so what is meant is the field next to it.
-        const line = sheet
-          .querySelectorAll(".typst-text")
-          [hit.run].getBoundingClientRect()
+        const runs = sheet.querySelectorAll(".typst-text")
+        const line = runs[hit.run].getBoundingClientRect()
         let best = Infinity
         for (const run of getFieldRuns(() => true)) {
           const rect = run.page === page ? getFieldRect(run) : undefined

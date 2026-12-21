@@ -48,6 +48,32 @@ export const useSaveFailed = () =>
     () => saveFailed,
   )
 
+type Entries = Record<string, unknown>
+const isEntries = (value: unknown): value is Entries =>
+  !!value && typeof value === "object" && !Array.isArray(value)
+
+/**
+ * Puts the entries that changed between two values into a third one, so that
+ * saving one document never undoes what another tab did to the rest.
+ */
+export const applyChanges = <T>(before: T, after: T, onto: T): T => {
+  if (!isEntries(before) || !isEntries(after) || !isEntries(onto)) {
+    return after
+  }
+  const result: Entries = { ...onto }
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (after[key] === before[key]) {
+      continue
+    }
+    if (key in after) {
+      result[key] = after[key]
+    } else {
+      delete result[key]
+    }
+  }
+  return result as T
+}
+
 export const useLocalStorage = <T>({
   key,
   defaultValue,
@@ -65,6 +91,12 @@ export const useLocalStorage = <T>({
     getLocalStorage(key, defaultValue ?? null),
   )
   const isOwnChange = useRef(false)
+  // What is in the storage, and a newer value that waits to be saved there.
+  const [initial] = useState(() => ({ value, text: localStorage.getItem(key) }))
+  const stored = useRef(initial)
+  const pending = useRef<{ value: T }>()
+  const latestValue = useRef(value)
+  latestValue.current = value
 
   useEffect(() => {
     if (localStorage.getItem(key) === null && defaultValue) {
@@ -76,13 +108,19 @@ export const useLocalStorage = <T>({
     }
 
     const listener = (e: StorageEvent) => {
-      if (e.key === key && !isOwnChange.current) {
-        if (e.newValue) {
-          setValue(JSON.parse(e.newValue))
-        } else {
-          setValue(defaultValue ?? null)
-        }
+      if (e.key !== key || isOwnChange.current) {
+        return
       }
+      let newValue: T = e.newValue
+        ? JSON.parse(e.newValue)
+        : (defaultValue ?? null)
+      const before = stored.current.value
+      stored.current = { value: newValue, text: e.newValue }
+      if (pending.current) {
+        newValue = applyChanges(before, pending.current.value, newValue)
+        pending.current.value = newValue
+      }
+      setValue(newValue)
     }
 
     window.addEventListener("storage", listener)
@@ -111,6 +149,31 @@ export const useLocalStorage = <T>({
     }
   }
 
+  const savePending = () => {
+    if (!pending.current) {
+      return
+    }
+    let { value } = pending.current
+    // Another tab may have saved, and its event is still on its way.
+    const text = localStorage.getItem(key)
+    if (text !== null && text !== stored.current.text) {
+      const newer = JSON.parse(text)
+      value = applyChanges(stored.current.value, value, newer)
+      stored.current = { value: newer, text }
+    }
+    const serialized = JSON.stringify(value)
+    try {
+      save(serialized)
+      stored.current = { value, text: serialized }
+      pending.current = undefined
+      if (value !== latestValue.current) {
+        setValue(value)
+      }
+    } catch (ignored) {
+      // The person was told, and the change is kept in the page.
+    }
+  }
+
   const userSetValue = (newValue: any) => {
     if (typeof newValue === "function") {
       newValue = newValue(getLocalStorage(key, defaultValue ?? null))
@@ -122,25 +185,18 @@ export const useLocalStorage = <T>({
 
     if (saveDelay !== undefined) {
       setValue(newValue)
-      defer(
-        saveTask(key),
-        () => {
-          try {
-            save(JSON.stringify(newValue))
-          } catch (ignored) {
-            // The person was told, and the change is kept in the page.
-          }
-        },
-        saveDelay,
-      )
+      pending.current = { value: newValue }
+      defer(saveTask(key), savePending, saveDelay)
       return
     }
 
     cancelDeferred(saveTask(key))
+    pending.current = undefined
     const serialized = JSON.stringify(newValue)
     // React ignores an object that was changed in place, so it gets a copy.
     setValue(newValue === value ? JSON.parse(serialized) : newValue)
     save(serialized)
+    stored.current = { value: newValue, text: serialized }
   }
 
   return [value, userSetValue]

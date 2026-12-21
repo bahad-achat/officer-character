@@ -1,5 +1,12 @@
 import { ActionIcon, TagsInput, TagsInputProps, Tooltip } from "@mantine/core"
-import { KeyboardEvent, MouseEvent, useEffect, useRef, useState } from "react"
+import {
+  ClipboardEvent,
+  KeyboardEvent,
+  MouseEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react"
 import Icon from "./Icon"
 
 /**
@@ -41,13 +48,31 @@ const RecipientsInput = ({
     if (newValue.join("\n") !== value.join("\n")) {
       onChange(newValue)
     }
+    return newValue
   }
 
-  const edit = (index: number) => {
+  const edit = (name: string) => {
+    // Another name may be in the middle of being written.
+    const names = editing !== undefined || text.trim() ? save([text]) : value
+    const index = names.indexOf(name)
+    if (index === -1) {
+      return
+    }
     setEditing(index)
-    setText(value[index])
+    setText(name)
     setMarked(false)
     input.current?.focus()
+  }
+
+  // The field itself adds what is pasted to the end of the text, and saves it
+  // right away.
+  const onPaste = (e: ClipboardEvent) => {
+    e.stopPropagation()
+    const names = e.clipboardData.getData("text/plain").split(/[,\n]/)
+    if (names.length > 1) {
+      e.preventDefault()
+      save([text, ...names])
+    }
   }
 
   // What was written is saved also when the field closes in the middle.
@@ -68,7 +93,7 @@ const RecipientsInput = ({
       if (editing !== undefined) {
         save([])
       } else if (isMarked) {
-        edit(value.length - 1)
+        edit(value[value.length - 1])
       } else if (value.length > 0) {
         setMarked(true)
       }
@@ -91,10 +116,7 @@ const RecipientsInput = ({
           pill,
         )
       ]
-    const index = value.indexOf(name)
-    if (index !== -1) {
-      edit(index)
-    }
+    edit(name)
   }
 
   return (
@@ -102,6 +124,7 @@ const RecipientsInput = ({
       className="recipients"
       data-marked={isMarked || undefined}
       onClick={onClick}
+      onPasteCapture={onPaste}
     >
       <TagsInput
         {...props}
