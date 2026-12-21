@@ -1,13 +1,20 @@
 import { describe, expect, it } from "vitest"
-import { convertWordLists } from "./paste"
+import { cleanWordHtml } from "./paste"
 
-// The way Word writes an item of a list when it's copied.
+// An item of a list, exactly as Word 365 puts it in the clipboard.
 const item = (text: string, list: string, level: number, marker: string) =>
-  `<p class=MsoListParagraph dir=RTL style='margin-right:36.0pt;text-indent:-18.0pt;mso-list:${list} level${level} lfo1;direction:rtl'><![if !supportLists]><span style='font-family:Symbol'><span style='mso-list:Ignore'>${marker}<span style='font:7.0pt "Times New Roman"'>&nbsp;&nbsp; </span></span></span><![endif]><span lang=HE>${text}</span></p>`
+  `<p class=MsoListParagraphCxSpMiddle dir=RTL style='margin-top:0in;margin-right:
+.5in;margin-bottom:8.0pt;margin-left:0in;mso-add-space:auto;text-align:right;
+text-indent:-.25in;mso-list:${list} level${level} lfo1;direction:rtl;unicode-bidi:embed'><![if !supportLists]><span
+style='font-family:Symbol;mso-fareast-font-family:Symbol;mso-bidi-font-family:
+Symbol'><span style='mso-list:Ignore'>${marker}<span style='font:7.0pt "Times New Roman"'>&nbsp;&nbsp;&nbsp;
+</span></span></span><![endif]><span dir=RTL></span><span lang=HE
+style='font-family:"Arial",sans-serif;mso-ascii-font-family:Aptos'>${text}</span><span
+dir=LTR><o:p></o:p></span></p>`
 
 const getStructure = (html: string) => {
   const body = window.document.createElement("body")
-  body.innerHTML = convertWordLists(html)
+  body.innerHTML = cleanWordHtml(html)
   const read = (element: Element): string =>
     element.matches("ol, ul")
       ? `${element.localName}(${[...element.children].map(read).join(",")})`
@@ -17,9 +24,17 @@ const getStructure = (html: string) => {
   return [...body.children].map(read).join(" ")
 }
 
-describe("convertWordLists", () => {
+describe("cleanWordHtml", () => {
+  it("doesn't keep Hebrew paragraphs apart from the others", () => {
+    const html = cleanWordHtml(
+      "<p class=MsoNormal dir=RTL style='text-align:right;direction:rtl'>עברית</p><p class=MsoNormal style='text-align:center'>אמצע</p>",
+    )
+    expect(html).not.toContain("right")
+    expect(html).toContain("center")
+  })
+
   it("leaves other texts as they are", () => {
-    expect(convertWordLists("<p>טקסט</p>")).toBe("<p>טקסט</p>")
+    expect(cleanWordHtml("<p>טקסט</p>")).toBe("<p>טקסט</p>")
   })
 
   it("makes lists with their levels, without the typed numbers", () => {

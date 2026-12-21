@@ -1,8 +1,12 @@
 /**
  * What is copied from Word has its lists as plain paragraphs, with the number or
- * the bullet as a text and the level in the style. This makes them lists again.
+ * the bullet as a text and the level in the style. This makes them lists again,
+ * and lets ordinary paragraphs look like the rest of the document.
  */
 
+// Only Word names its styles like this.
+const WORD = /\bmso/i
+const RIGHT_ALIGNED = /text-align:\s*right;?/i
 const LIST_STYLE = /mso-list:\s*(l\d+)\s+level(\d+)/
 const MARKER = '[style*="mso-list:Ignore"], [style*="mso-list: Ignore"]'
 // A number or a letter with a dot or a bracket after it. Bullets are symbols.
@@ -11,8 +15,8 @@ const NUMBER = /^[\s(]*[\p{L}\p{N}]{1,4}[.)]/u
 const getListStyle = (element: Element | null) =>
   LIST_STYLE.exec(element?.getAttribute("style") ?? "")
 
-export const convertWordLists = (html: string) => {
-  if (!html.includes("mso-list")) {
+export const cleanWordHtml = (html: string) => {
+  if (!WORD.test(html)) {
     return html
   }
   const document = new DOMParser().parseFromString(html, "text/html")
@@ -64,6 +68,15 @@ export const convertWordLists = (html: string) => {
     item.append(content)
     open[level - 1].append(item)
     paragraph.remove()
+  }
+  // Word says that every Hebrew paragraph is on the right. Here that is where
+  // they are anyway, with both sides straight. The style is changed as a text,
+  // since the browser would drop what it doesn't know from it, like the lists.
+  for (const paragraph of document.body.querySelectorAll("p")) {
+    const style = paragraph.getAttribute("style") ?? ""
+    if (paragraph.getAttribute("dir")?.toLowerCase() === "rtl") {
+      paragraph.setAttribute("style", style.replace(RIGHT_ALIGNED, ""))
+    }
   }
   return document.body.innerHTML
 }

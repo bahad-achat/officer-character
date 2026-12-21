@@ -1,4 +1,4 @@
-import { convertWordLists } from "./word/paste"
+import { cleanWordHtml } from "./word/paste"
 import { Plugin, Selection } from "@tiptap/pm/state"
 import type { Editor } from "@tiptap/react"
 import {
@@ -56,7 +56,7 @@ const DocumentImage = Image.extend({
     return [
       new Plugin({
         props: {
-          transformPastedHTML: convertWordLists,
+          transformPastedHTML: cleanWordHtml,
           handlePaste: (view, event, slice) => {
             if (insert(event, event.clipboardData)) {
               return true
