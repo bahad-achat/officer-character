@@ -44,7 +44,11 @@ interface GoogleData extends Partial<Settings> {
   deleted?: Record<string, string>
   // Documents that the person chose not to keep in Google.
   notSaved?: Record<string, boolean>
+  // The old site saves everything over what there was, and without this.
+  format?: number
 }
+
+const FORMAT = 2
 
 /** The last change of a document, here and in Google, as of the last sync. */
 type SyncedDates = [here: string, google: string]
@@ -71,6 +75,7 @@ const isSame = (a: OCDocument, b: OCDocument) => {
 }
 
 const getDate = (document: OCDocument) => document.modificationDate ?? ""
+const getTime = (document: OCDocument) => new Date(getDate(document)).getTime()
 
 /** Whose documents were synced in this browser last. */
 export const getSyncedUser = () => getLocalStorage<LastSync>(SYNC_KEY).user
@@ -276,14 +281,21 @@ export const saveToGoogle = async (
     }
   }
 
-  const data: any = { documents }
+  // Those that the person chose not to keep there aren't sent by hand either.
+  const data: GoogleData = {
+    documents: Object.fromEntries(
+      Object.entries(documents).filter(
+        ([, { keepInGoogle }]) => keepInGoogle !== false,
+      ),
+    ),
+  }
   for (const key of SETTINGS_TO_SYNC) {
     const value = settings[key]
     if (
       value !== undefined &&
       !(key === "logos" && !(value as string[]).every(isSharedLogo))
     ) {
-      data[key] = value
+      Object.assign(data, { [key]: value })
     }
   }
 
@@ -315,6 +327,39 @@ export interface SyncPlan {
 
 const MAX_DELETED = 200
 
+/** Everything that a person wrote or chose in a document, in small pieces. */
+const getTexts = (value: unknown): string[] => {
+  if (typeof value === "string") {
+    try {
+      const content = JSON.parse(value)
+      if (content && typeof content === "object") {
+        return getTexts(content)
+      }
+    } catch (ignored) {}
+    return value.trim() === "" ? [] : [value.trim()]
+  }
+  return value && typeof value === "object"
+    ? Object.values(value).flatMap(getTexts)
+    : value === undefined || value === null
+      ? []
+      : [String(value)]
+}
+
+/**
+ * Whether a document is an earlier version of another one, that has everything
+ * that is written in it, so nothing is lost without it.
+ */
+const isOlderPart = (older: OCDocument, newer: OCDocument) => {
+  if (!(getTime(older) <= getTime(newer))) {
+    return false
+  }
+  const { modificationDate: _, ...rest } = older
+  const { modificationDate: __, ...newerRest } = newer
+  // Between the pieces, so that two of them don't become one by accident.
+  const all = getTexts(newerRest).join("\n")
+  return getTexts(rest).every((text) => all.includes(text))
+}
+
 /**
  * Decides what a sync changes on both sides, by what changed on each of them
  * since the last one.
@@ -327,7 +372,8 @@ export const planSync = (
     documents: google = {},
     deleted = {},
     notSaved = {},
-  }: Pick<GoogleData, "documents" | "deleted" | "notSaved">,
+    format,
+  }: Pick<GoogleData, "documents" | "deleted" | "notSaved" | "format">,
   synced: Record<string, SyncedDates>,
   open: string | undefined,
   now: string,
@@ -340,6 +386,9 @@ export const planSync = (
     dates: {},
     copies: [],
   }
+  // The old site doesn't know what changed in other places since it last loaded
+  // the documents, so what it saves never replaces anything.
+  const wasOverwritten = format === undefined
   const upload = (name: string, document: OCDocument) => {
     plan.google[name] = document
     delete plan.deleted[name]
@@ -381,20 +430,43 @@ export const planSync = (
     const changedHere = !!ours && (!last || getDate(ours) !== last[0])
     const changedThere = !!theirs && (!last || getDate(theirs) !== last[1])
     if (ours && theirs) {
+      const isOutdated =
+        wasOverwritten ||
+        (!!last && !!theirs && getTime(theirs) < new Date(last[1]).getTime())
+      const both = changedThere && (changedHere || isOutdated)
       if (isSame(ours, theirs)) {
         plan.dates[name] = [getDate(ours), getDate(theirs)]
-      } else if (changedHere && changedThere) {
-        let copy = `${name} (מ-Google)`
-        for (
-          let i = 2;
-          (local[copy] ?? plan.google[copy] ?? plan.here[copy]) !== undefined;
-          i++
-        ) {
-          copy = `${name} (מ-Google ${i})`
+      } else if (both && isOlderPart(theirs, ours)) {
+        upload(name, ours)
+      } else if (both && isOlderPart(ours, theirs)) {
+        if (name === open) {
+          keep()
+        } else {
+          download(name, theirs)
         }
-        plan.here[copy] = theirs
-        upload(copy, theirs)
-        plan.copies.push(copy)
+      } else if (both) {
+        // An earlier sync, maybe on another computer, may have kept it already.
+        const copies = { ...local, ...plan.google, ...plan.here }
+        const isKept = (document: OCDocument) =>
+          Object.entries(copies).some(
+            ([other, copy]) =>
+              other.startsWith(`${name} (מ-Google`) &&
+              copy !== null &&
+              isSame(copy, document),
+          )
+        if (isKept(ours) && name !== open) {
+          download(name, theirs)
+          continue
+        }
+        if (!isKept(theirs)) {
+          let copy = `${name} (מ-Google)`
+          for (let i = 2; copies[copy] !== undefined; i++) {
+            copy = `${name} (מ-Google ${i})`
+          }
+          plan.here[copy] = theirs
+          upload(copy, theirs)
+          plan.copies.push(copy)
+        }
         upload(name, ours)
       } else if (changedHere) {
         upload(name, ours)
@@ -476,6 +548,7 @@ export const syncWithGoogle = async (
         documents: plan.google,
         deleted: plan.deleted,
         notSaved: plan.notSaved,
+        format: FORMAT,
       })
       while (getSize(getData()) > MAX_BYTES) {
         const largest = Object.keys(plan.google)

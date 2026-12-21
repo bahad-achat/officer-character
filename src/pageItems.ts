@@ -54,8 +54,8 @@ export const addFirstItems = (
   values: Record<string, any> = {},
 ) => {
   let result = values
-  for (const { name, variadic, children = [] } of parameters) {
-    if (!variadic) {
+  for (const { name, variadic, isOptional, children = [] } of parameters) {
+    if (!variadic || (isOptional && !values[name])) {
       continue
     }
     const items: any[] = values[name] || [{}]

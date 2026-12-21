@@ -71,6 +71,20 @@ if (window.location.pathname.startsWith("/documents/")) {
   import("./pages/DocumentPage").catch(() => {})
 }
 
+// The service worker's library also loads the page again after an update, but it
+// misses one that was already on its way when the library was loaded.
+let hadWorker = !!navigator.serviceWorker?.controller
+navigator.serviceWorker?.addEventListener("controllerchange", () => {
+  if (hadWorker) {
+    window.location.reload()
+  }
+  hadWorker = true
+})
+
+// A compiler that doesn't load must not keep the site from being updated.
+const MAX_COMPILER_WAIT_MS = 30_000
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
 let started = false
 // Loading the compiler keeps the processor busy, so it starts only once the
 // page is visible. The service worker, which downloads the whole app for
@@ -81,17 +95,22 @@ const onPageShown = () => {
   }
   started = true
   setTimeout(() =>
-    initializeTypst().finally(() => {
-      startAutoSyncIfUsed()
-      registerSW({
-        onRegistered(r) {
-          r &&
-            setInterval(() => {
-              r.update()
-            }, UPDATE_INTERVAL_MS)
-        },
-      })
-    }),
+    Promise.race([initializeTypst(), wait(MAX_COMPILER_WAIT_MS)]).finally(
+      () => {
+        startAutoSyncIfUsed()
+        registerSW({
+          onRegistered(registration) {
+            if (!registration) {
+              return
+            }
+            // Offline there is nothing to check, and it isn't an error.
+            const update = () => registration.update().catch(() => {})
+            update()
+            setInterval(update, UPDATE_INTERVAL_MS)
+          },
+        })
+      },
+    ),
   )
 }
 

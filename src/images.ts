@@ -62,6 +62,26 @@ export const shrinkImage = async (src: string): Promise<string> => {
   return result
 }
 
+const hash = (text: string) => {
+  let a = 0xdeadbeef
+  let b = 0x41c6ce57
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i)
+    a = Math.imul(a ^ c, 2654435761)
+    b = Math.imul(b ^ c, 1597334677)
+  }
+  return (a >>> 0).toString(36) + (b >>> 0).toString(36)
+}
+
+/**
+ * A file name of its own for a picture that is inside the document. The old site
+ * only shows pictures that have one, as their alternative text.
+ */
+export const getFileName = (src: string) => {
+  const extension = IMAGE_TYPES[/^data:([^;,]+)/.exec(src)?.[1] ?? ""]
+  return extension && `image-${hash(src)}.${extension}`
+}
+
 const toDataUrl = (blob: Blob) =>
   new Promise<string>((resolve, reject) => {
     const reader = new FileReader()
@@ -77,10 +97,12 @@ const createNode = async (blob: Blob): Promise<JSONContent> => {
   const { naturalWidth } = await load(original)
   // As large as it looked on the screen that it was copied from.
   const shown = (naturalWidth || 600) / (window.devicePixelRatio || 1)
+  const src = await shrinkImage(original)
   return {
     type: "image",
     attrs: {
-      src: await shrinkImage(original),
+      src,
+      alt: getFileName(src),
       width: Math.max(
         10,
         Math.min(100, Math.round((shown / TEXT_WIDTH) * 100)),
@@ -193,6 +215,7 @@ export const embedImages = async (editor: Editor) => {
     for (const pos of found.reverse()) {
       if (src) {
         tr.setNodeAttribute(pos, "src", src)
+        tr.setNodeAttribute(pos, "alt", getFileName(src))
       } else {
         tr.delete(pos, pos + 1)
         removed++
@@ -230,17 +253,6 @@ export const getImageFiles = (data: DataTransfer | null) => {
 const names = new Map<string, string>()
 const failures = new Map<string, number>()
 const RETRY_MS = 15_000
-
-const hash = (text: string) => {
-  let a = 0xdeadbeef
-  let b = 0x41c6ce57
-  for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i)
-    a = Math.imul(a ^ c, 2654435761)
-    b = Math.imul(b ^ c, 1597334677)
-  }
-  return (a >>> 0).toString(36) + (b >>> 0).toString(36)
-}
 
 /** The name of a picture's file in the compiler, once it was given to it. */
 export const getImageName = (src: string) => names.get(src)

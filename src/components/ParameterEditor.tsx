@@ -1,13 +1,23 @@
 import {
   ActionIcon,
-  Alert,
   Autocomplete,
   Button,
   Fieldset,
   Textarea,
   Tooltip,
 } from "@mantine/core"
-import { memo, useEffect, useRef } from "react"
+import type { Editor } from "@tiptap/react"
+import {
+  createContext,
+  memo,
+  useCallback,
+  ReactNode,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react"
 import { TemplateParameter } from "../typst"
 import Icon from "./Icon"
 import TypstEditor from "./TypstEditor"
@@ -16,17 +26,64 @@ import { canonicalize } from "../errorChecking"
 interface ParameterEditorProps {
   p: TemplateParameter
   isTutorial: boolean
+  // When the title above it already says the same.
+  hideLabel?: boolean
   value: any
   // A default value is filled in by the editor, and not by the user.
   onChange: (value: any, isDefault?: boolean) => void
 }
 
-const Tutorial = ({ p, isTutorial }: ParameterEditorProps) =>
-  isTutorial && p.tutorial !== undefined ? (
-    <Alert color="yellow" icon={<Icon icon="lightbulb" />} mt={8}>
-      <div style={{ whiteSpace: "pre-wrap" }}>{p.tutorial}</div>
-    </Alert>
-  ) : null
+/** The formatting buttons are shared by all of the form's texts. */
+export const FormEditorContext = createContext<
+  | {
+      onFocus: (editor: Editor | null) => void
+      // Returns what to do when the editor closes.
+      onOpen: (editor: Editor) => () => void
+    }
+  | undefined
+>(undefined)
+
+/** The field's name, with an explanation that opens when it's needed. */
+const Field = ({
+  p,
+  isTutorial,
+  hideLabel,
+  id,
+  children,
+}: Pick<ParameterEditorProps, "p" | "isTutorial" | "hideLabel"> & {
+  id?: string
+  children: ReactNode
+}) => {
+  const [open, setOpen] = useState(false)
+  const help = isTutorial && p.tutorial !== undefined
+  return (
+    <div>
+      {(!hideLabel || help) && (
+        <div className="field-head">
+          {!hideLabel && (
+            <label className="field-label" htmlFor={id}>
+              {p.label}
+            </label>
+          )}
+          {help && (
+            <button
+              type="button"
+              className="field-help"
+              aria-expanded={open}
+              aria-label={`הסבר על ${p.label}`}
+              onClick={() => setOpen(!open)}
+            >
+              <Icon icon="circle-question" size={16} />
+              {open ? "הסתרת ההסבר" : "הסבר"}
+            </button>
+          )}
+        </div>
+      )}
+      {help && open && <div className="field-tutorial">{p.tutorial}</div>}
+      {children}
+    </div>
+  )
+}
 
 const VariadicEditor = ({
   p,
@@ -146,7 +203,14 @@ const VariadicEditor = ({
 // handlers don't need to be up to date, since they only use the latest values.
 const ParameterEditor = memo(
   (props: ParameterEditorProps) => {
-    const { p, isTutorial, value, onChange } = props
+    const { p, isTutorial, hideLabel, value, onChange } = props
+    const id = useId()
+    const formEditors = useContext(FormEditorContext)
+    const close = useRef<() => void>()
+    const onEditor = useCallback((editor: Editor | null) => {
+      close.current?.()
+      close.current = editor ? formEditors?.onOpen(editor) : undefined
+    }, [])
 
     if (p.variadic) {
       return <VariadicEditor {...props} />
@@ -154,8 +218,7 @@ const ParameterEditor = memo(
 
     if (p.isTypst) {
       return (
-        <div>
-          <div className="field-label">{p.label}</div>
+        <Field {...props}>
           <TypstEditor
             label={p.label}
             value={value}
@@ -164,32 +227,35 @@ const ParameterEditor = memo(
             placeholder={p.placeholder}
             errorChecker={p.errorChecker}
             typstChecker={p.typstChecker}
+            toolbar={!formEditors}
+            onEditor={onEditor}
+            onFocus={formEditors?.onFocus}
           />
-          <Tutorial {...props} />
-        </div>
+        </Field>
       )
     }
 
     if (p.options) {
       // Older documents may have an answer that isn't one of these.
       return (
-        <div>
+        <Field {...props} id={id}>
           <Autocomplete
-            label={p.label}
+            id={id}
             data={p.options}
             filter={({ options }) => options}
             value={value ?? ""}
             onChange={onChange}
             placeholder={p.placeholder ?? "בחירה"}
           />
-          <Tutorial {...props} />
-        </div>
+        </Field>
       )
     }
 
     return (
-      <div>
+      <Field {...props} id={id}>
         <Textarea
+          id={id}
+          aria-label={hideLabel ? p.label : undefined}
           onKeyDown={(e) => {
             if (e.key === "Tab") {
               const v = e.currentTarget.value + "\t"
@@ -197,7 +263,6 @@ const ParameterEditor = memo(
               e.preventDefault()
             }
           }}
-          label={p.label}
           autosize
           minRows={p.lines ?? 1}
           value={value ?? ""}
@@ -209,11 +274,14 @@ const ParameterEditor = memo(
               : undefined
           }
         />
-        <Tutorial {...props} />
-      </div>
+      </Field>
     )
   },
-  (a, b) => a.p === b.p && a.isTutorial === b.isTutorial && a.value === b.value,
+  (a, b) =>
+    a.p === b.p &&
+    a.isTutorial === b.isTutorial &&
+    a.hideLabel === b.hideLabel &&
+    a.value === b.value,
 )
 
 export default ParameterEditor

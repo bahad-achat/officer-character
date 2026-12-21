@@ -484,7 +484,7 @@ const useWordImport = (editor: Editor | null) => {
 export const EditorRibbon = ({
   editor,
   ...historyProps
-}: { editor: Editor | null } & PageHistoryProps) => {
+}: { editor: Editor | null } & Partial<PageHistoryProps>) => {
   const { importing, importWord } = useWordImport(editor)
   return (
     <RichTextEditor editor={editor} labels={LABELS}>
@@ -555,6 +555,7 @@ const TypstEditor = ({
   caretPoint,
   toolbar = true,
   onEditor,
+  onFocus,
 }: {
   label: string
   value: string
@@ -569,6 +570,7 @@ const TypstEditor = ({
   caretPoint?: { x: number; y: number }
   toolbar?: boolean
   onEditor?: (editor: Editor | null) => void
+  onFocus?: (editor: Editor) => void
 }) => {
   const [content] = useState(() => parseContent(value) || defaultContent)
   const extensions = useMemo(() => editorExtensions(placeholder), [placeholder])
@@ -597,6 +599,7 @@ const TypstEditor = ({
         },
         CHANGE_DELAY_MS,
       ),
+    onFocus: ({ editor }) => onFocus?.(editor as Editor),
     // Buttons, like exporting, use the document only after the editor is left.
     onBlur: () => flushDeferred(changeTask),
   })
@@ -640,7 +643,8 @@ const TypstEditor = ({
 
   const error = useMemo(
     () =>
-      editor && isTutorial
+      // There is nothing wrong yet with a text that wasn't written.
+      editor && isTutorial && !editor.isEmpty
         ? (errorChecker?.(canonicalize(editor.getText())) ??
           typstChecker?.(editor.getJSON()))
         : undefined,

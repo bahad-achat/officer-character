@@ -13,6 +13,7 @@ import {
 import { DatePickerInput } from "@mantine/dates"
 import { useMediaQuery } from "@mantine/hooks"
 import { modals } from "@mantine/modals"
+import type { Editor } from "@tiptap/react"
 import {
   ReactNode,
   useCallback,
@@ -24,7 +25,10 @@ import {
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom"
 import { useSyncStatus } from "../autoSync"
 import Icon from "../components/Icon"
-import ParameterEditor from "../components/ParameterEditor"
+import DocumentParts from "../components/DocumentParts"
+import FormSection from "../components/FormSection"
+import { FormEditorContext } from "../components/ParameterEditor"
+import { EditorRibbon } from "../components/TypstEditor"
 import Preview from "../components/Preview"
 import RecipientsInput from "../components/RecipientsInput"
 import SettingsEditor from "../components/SettingsEditor"
@@ -112,22 +116,6 @@ const RenameDocumentModal = ({ documentName }: { documentName: string }) => {
   )
 }
 
-const Section = ({
-  title,
-  children,
-}: {
-  title: string
-  children: ReactNode
-}) => (
-  <details className="section" open>
-    <summary>
-      <h2>{title}</h2>
-      <Icon icon="chevron-down" />
-    </summary>
-    <div className="fields">{children}</div>
-  </details>
-)
-
 const MissingSetting = ({ children }: { children: ReactNode }) => (
   <Alert icon={<Icon icon="exclamation" />} color="red">
     {children}{" "}
@@ -163,6 +151,25 @@ const DocumentEditor = ({ documentName }: { documentName: string }) => {
     key: "Show Preview",
     defaultValue: true,
   })
+  const [openEditors, setOpenEditors] = useState<Editor[]>([])
+  const [focusedEditor, setFormEditor] = useState<Editor | null>(null)
+  // When there is only one text, it's clear which one the buttons are for.
+  const formEditor =
+    openEditors.find((editor) => editor === focusedEditor) ??
+    (openEditors.length === 1 ? openEditors[0] : null)
+  const formEditors = useMemo(
+    () => ({
+      onFocus: setFormEditor,
+      onOpen: (editor: Editor) => {
+        setOpenEditors((editors) => [...editors, editor])
+        return () =>
+          setOpenEditors((editors) =>
+            editors.filter((other) => other !== editor),
+          )
+      },
+    }),
+    [],
+  )
   const saveFailed = useSaveFailed()
   const sync = useSyncStatus()
   const isSmall = useMediaQuery("(max-width: 62em)", false, {
@@ -451,139 +458,153 @@ const DocumentEditor = ({ documentName }: { documentName: string }) => {
         <div className="editor-column editor-form">
           {/* A form that isn't shown doesn't need to follow every letter. */}
           {view !== "page" && (
-            <div className="editor-form-content">
-              <Section title="פרטי המסמך">
-                <div className="field-row">
-                  <Select
-                    value={document.type}
-                    onChange={(type) => update({ type: type ?? "work" })}
-                    data={typeOptions}
-                    label="סוג"
-                    allowDeselect={false}
-                    searchable
-                    nothingFoundMessage="אין סוג מסמך כזה"
-                  />
-                  <Select
-                    label="רמת סיווג"
-                    value={document.secretness ?? 'בלמ"ס'}
-                    onChange={(secretness) =>
-                      update({ secretness: secretness ?? 'בלמ"ס' })
-                    }
-                    data={['בלמ"ס', "שמור"]}
-                    allowDeselect={false}
-                  />
+            <FormEditorContext.Provider value={formEditors}>
+              <div className="form-ribbon">
+                <div
+                  className="ribbon-tools"
+                  data-disabled={!formEditor || undefined}
+                >
+                  <EditorRibbon editor={formEditor} />
                 </div>
-                <TextInput
-                  label="הנדון"
-                  value={document.title ?? ""}
-                  onChange={(e) => update({ title: e.currentTarget.value })}
-                  error={
-                    document.title?.endsWith(".") ? "אין בסוף הנדון נקודה" : ""
+              </div>
+              <div
+                className="editor-form-content"
+                onFocus={(e) => {
+                  // These texts have no formatting.
+                  if (e.target.matches("input, textarea")) {
+                    setFormEditor(null)
                   }
-                />
-                <div className="field-row">
-                  <DatePickerInput
-                    value={document.date ? new Date(document.date) : null}
-                    onChange={(date) => update({ date: date?.toISOString() })}
-                    label="תאריך"
-                    placeholder="בחירת תאריך"
-                    valueFormat="D [ב]MMMM YYYY"
-                    highlightToday
-                    clearable
-                  />
-                  <Checkbox
-                    className="field-aligned"
-                    label="אחרי שקיעה"
-                    checked={document.afterSunset ?? false}
-                    onChange={(e) =>
-                      update({ afterSunset: e.currentTarget.checked })
+                }}
+              >
+                <FormSection title="פרטי המסמך">
+                  <div className="field-row">
+                    <Select
+                      value={document.type}
+                      onChange={(type) => update({ type: type ?? "work" })}
+                      data={typeOptions}
+                      label="סוג"
+                      allowDeselect={false}
+                      searchable
+                      nothingFoundMessage="אין סוג מסמך כזה"
+                    />
+                    <Select
+                      label="רמת סיווג"
+                      value={document.secretness ?? 'בלמ"ס'}
+                      onChange={(secretness) =>
+                        update({ secretness: secretness ?? 'בלמ"ס' })
+                      }
+                      data={['בלמ"ס', "שמור"]}
+                      allowDeselect={false}
+                    />
+                  </div>
+                  <TextInput
+                    label="הנדון"
+                    value={document.title ?? ""}
+                    onChange={(e) => update({ title: e.currentTarget.value })}
+                    error={
+                      document.title?.endsWith(".")
+                        ? "אין בסוף הנדון נקודה"
+                        : ""
                     }
                   />
-                </div>
-                <Switch
-                  label="מיועד לאזרחים"
-                  checked={document.forCivillians ?? false}
-                  onChange={(e) =>
-                    update({ forCivillians: e.currentTarget.checked })
-                  }
-                />
-              </Section>
-
-              <Section title="נמענים">
-                <RecipientsInput
-                  label="אל (נמענים לפעולה)"
-                  placeholder={
-                    document.to?.length
-                      ? undefined
-                      : "בה״ד 1 - מגמת נחשון - גדוד ארז - מ״פ גולן - סרן ישראל ישראלי"
-                  }
-                  value={document.to ?? []}
-                  onChange={(to) => update({ to })}
-                  data={people}
-                  error={findPersonListErrors(document.to ?? [])}
-                />
-                <RecipientsInput
-                  label="דע (נמענים לידיעה)"
-                  description="לחיצה על שם שכבר נוסף פותחת אותו לעריכה"
-                  placeholder={
-                    document.da?.length
-                      ? undefined
-                      : "בה״ד 1 - מגמת נחשון - גדוד ארז - מפקדת צוות 16 - סגן ישראלה ישראלית"
-                  }
-                  value={document.da ?? []}
-                  onChange={(da) => update({ da })}
-                  data={people}
-                  error={findPersonListErrors(document.da ?? [])}
-                />
-              </Section>
-
-              {template && template.parameters.length > 0 && (
-                <Section title="תוכן">
-                  {template.parameters.map((p) => (
-                    <ParameterEditor
-                      key={`${document.type}/${p.name}`}
-                      p={p}
-                      isTutorial={isTutorial}
-                      value={document.parameters?.[p.name] ?? ""}
-                      onChange={(value, isDefault) =>
-                        updateParameter(p.name, value, isDefault)
+                  <div className="field-row">
+                    <DatePickerInput
+                      value={document.date ? new Date(document.date) : null}
+                      onChange={(date) => update({ date: date?.toISOString() })}
+                      label="תאריך"
+                      placeholder="בחירת תאריך"
+                      valueFormat="D [ב]MMMM YYYY"
+                      highlightToday
+                      clearable
+                    />
+                    <Checkbox
+                      className="field-aligned"
+                      label="אחרי שקיעה"
+                      checked={document.afterSunset ?? false}
+                      onChange={(e) =>
+                        update({ afterSunset: e.currentTarget.checked })
                       }
                     />
-                  ))}
-                </Section>
-              )}
+                  </div>
+                  <Switch
+                    label="מיועד לאזרחים"
+                    checked={document.forCivillians ?? false}
+                    onChange={(e) =>
+                      update({ forCivillians: e.currentTarget.checked })
+                    }
+                  />
+                </FormSection>
 
-              {!settings.fullName && (
-                <MissingSetting>
-                  יש למלא שם מלא כדי שיופיע במסמכים.
-                </MissingSetting>
-              )}
-              {settings.signature === undefined && (
-                <MissingSetting>
-                  יש להעלות חתימה כדי שתופיע במסמכים.
-                </MissingSetting>
-              )}
+                <FormSection title="נמענים">
+                  <RecipientsInput
+                    label="אל (נמענים לפעולה)"
+                    placeholder={
+                      document.to?.length
+                        ? undefined
+                        : "בה״ד 1 - מגמת נחשון - גדוד ארז - מ״פ גולן - סרן ישראל ישראלי"
+                    }
+                    value={document.to ?? []}
+                    onChange={(to) => update({ to })}
+                    data={people}
+                    error={findPersonListErrors(document.to ?? [])}
+                  />
+                  <RecipientsInput
+                    label="דע (נמענים לידיעה)"
+                    description="לחיצה על שם שכבר נוסף פותחת אותו לעריכה"
+                    placeholder={
+                      document.da?.length
+                        ? undefined
+                        : "בה״ד 1 - מגמת נחשון - גדוד ארז - מפקדת צוות 16 - סגן ישראלה ישראלית"
+                    }
+                    value={document.da ?? []}
+                    onChange={(da) => update({ da })}
+                    data={people}
+                    error={findPersonListErrors(document.da ?? [])}
+                  />
+                </FormSection>
 
-              <Switch
-                className="override-settings"
-                label="הגדרות מיוחדות למסמך הזה"
-                description="שינויים מההגדרות הכלליות, שחלים רק על המסמך הזה"
-                checked={document.overrideSettings ?? false}
-                onChange={(e) =>
-                  update({ overrideSettings: e.currentTarget.checked })
-                }
-              />
-              {document.overrideSettings && (
-                <SettingsEditor
-                  globalSettings={settings}
-                  setGlobalSettings={setGlobalSettings}
-                  settings={document.settings ?? {}}
-                  setSettings={(newSettings) =>
-                    update({ settings: newSettings })
+                {template && (
+                  <DocumentParts
+                    document={document}
+                    parameters={template.parameters}
+                    isTutorial={isTutorial}
+                    updateDocument={updateDocument}
+                    updateParameter={updateParameter}
+                  />
+                )}
+
+                {!settings.fullName && (
+                  <MissingSetting>
+                    יש למלא שם מלא כדי שיופיע במסמכים.
+                  </MissingSetting>
+                )}
+                {settings.signature === undefined && (
+                  <MissingSetting>
+                    יש להעלות חתימה כדי שתופיע במסמכים.
+                  </MissingSetting>
+                )}
+
+                <Switch
+                  className="override-settings"
+                  label="הגדרות מיוחדות למסמך הזה"
+                  description="שינויים מההגדרות הכלליות, שחלים רק על המסמך הזה"
+                  checked={document.overrideSettings ?? false}
+                  onChange={(e) =>
+                    update({ overrideSettings: e.currentTarget.checked })
                   }
                 />
-              )}
-            </div>
+                {document.overrideSettings && (
+                  <SettingsEditor
+                    globalSettings={settings}
+                    setGlobalSettings={setGlobalSettings}
+                    settings={document.settings ?? {}}
+                    setSettings={(newSettings) =>
+                      update({ settings: newSettings })
+                    }
+                  />
+                )}
+              </div>
+            </FormEditorContext.Provider>
           )}
         </div>
         {showPreview && (

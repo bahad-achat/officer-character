@@ -1,11 +1,31 @@
+import { addedPartsParameter, canAddParts } from "./documentParts"
 import { getLocalStorage } from "./hooks"
 import { TEMPLATES } from "./templates"
 import { TemplateInfo } from "./typst"
 
+const withAddedParts = (
+  templates: Record<string, TemplateInfo>,
+): Record<string, TemplateInfo> =>
+  Object.fromEntries(
+    Object.entries(templates).map(([type, template]) => [
+      type,
+      canAddParts(type)
+        ? {
+            ...template,
+            parameters: [...template.parameters, addedPartsParameter],
+          }
+        : template,
+    ]),
+  )
+
+let builtIn: Record<string, TemplateInfo> | undefined
+
 export const getTemplates = () => {
   return {
-    ...TEMPLATES,
-    ...getLocalStorage<Record<string, TemplateInfo>>("Custom Formats"),
+    ...(builtIn ??= withAddedParts(TEMPLATES)),
+    ...withAddedParts(
+      getLocalStorage<Record<string, TemplateInfo>>("Custom Formats"),
+    ),
   }
 }
 

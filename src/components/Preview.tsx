@@ -57,6 +57,16 @@ import {
 import { showFailureMessage } from "../ui-utilities"
 import { renderPreview, TemplateParameter, typstReady } from "../typst"
 import type { Preview as PreviewContent, PreviewPage } from "../typstClient"
+import {
+  ADDED_PARTS,
+  AddedPart,
+  canAddParts,
+  createPart,
+  findPartOfField,
+  getAddedParts,
+  insertPart,
+  movePart,
+} from "../documentParts"
 import Icon from "./Icon"
 import PageEditor, { PageEditing } from "./PageEditor"
 import PageTextEditor, {
@@ -1128,7 +1138,43 @@ const Preview = ({
     return child && ["parameter", ...path, index, child.name].join("/")
   }
 
+  const setAddedParts = (
+    parts: AddedPart[] | undefined,
+    id: string,
+    field = "title",
+  ) => {
+    if (parts) {
+      const index = parts.findIndex((part) => part.id === id)
+      setItems(
+        [ADDED_PARTS],
+        parts,
+        ["parameter", ADDED_PARTS, index, field].join("/"),
+      )
+    }
+  }
+
+  /** Adds a part after the one that is being written, or at the end. */
+  const addPart = () => {
+    const { editing, fields, typing } = latest.current
+    const field = fields.find(({ key }) => key === typing?.key)
+    const part = createPart()
+    setAddedParts(
+      insertPart(
+        editing.document,
+        field?.kind === "parameter"
+          ? findPartOfField(editing.document, field.path)
+          : undefined,
+        part,
+      ),
+      part.id,
+    )
+  }
+
   const addItem = (item: PageItem) => {
+    if (item.parameter.name === ADDED_PARTS) {
+      addPart()
+      return
+    }
     const items =
       getIn(latest.current.editing.document.parameters, item.path) ?? []
     const index = Math.min(item.index + 1, items.length)
@@ -1151,7 +1197,9 @@ const Preview = ({
     setItems(
       item.path,
       items.filter((_, i) => i !== item.index),
-      getItemKey(item, Math.min(item.index, items.length - 2)),
+      items.length > 1
+        ? getItemKey(item, Math.min(item.index, items.length - 2))
+        : undefined,
     )
   }
 
@@ -1662,20 +1710,56 @@ const Preview = ({
 
   const item =
     typedField && findItem(parameters, document.parameters, typedField.path)
+  const movedPart =
+    item?.parameter.name === ADDED_PARTS
+      ? getAddedParts(document)[item.index]
+      : undefined
   const itemTools = item && (
     <>
-      <Tooltip label={`הוספת ${item.parameter.label}`} position="right">
-        <ActionIcon
-          variant="default"
-          size={28}
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => addItem(item)}
-          aria-label={`הוספת ${item.parameter.label}`}
-        >
-          <Icon icon="plus" size={16} />
-        </ActionIcon>
-      </Tooltip>
-      {item.count > 1 && (
+      {/* On the page alone there is a button for adding parts. */}
+      {!(movedPart && pageOnly) && (
+        <Tooltip label={`הוספת ${item.parameter.label}`} position="right">
+          <ActionIcon
+            variant="default"
+            size={28}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => addItem(item)}
+            aria-label={`הוספת ${item.parameter.label}`}
+          >
+            <Icon icon="plus" size={16} />
+          </ActionIcon>
+        </Tooltip>
+      )}
+      {movedPart &&
+        ([-1, 1] as const).map((direction) => {
+          const parts = movePart(document, movedPart.id, direction)
+          const label = direction === -1 ? "הזזה למעלה" : "הזזה למטה"
+          return (
+            parts && (
+              <Tooltip key={direction} label={label} position="right">
+                <ActionIcon
+                  variant="default"
+                  size={28}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() =>
+                    setAddedParts(
+                      parts,
+                      movedPart.id,
+                      typedField.path.at(-1) as string,
+                    )
+                  }
+                  aria-label={label}
+                >
+                  <Icon
+                    icon={direction === -1 ? "arrow-up" : "arrow-down"}
+                    size={16}
+                  />
+                </ActionIcon>
+              </Tooltip>
+            )
+          )
+        })}
+      {(item.count > 1 || item.parameter.isOptional) && (
         <Tooltip label={`מחיקת ${item.parameter.label}`} position="right">
           <ActionIcon
             variant="default"
@@ -1692,8 +1776,9 @@ const Preview = ({
   )
   // Lists that were emptied in the form have nothing on the page to click on.
   const emptyLists = parameters.filter(
-    ({ name, variadic }) =>
+    ({ name, variadic, isOptional }) =>
       variadic &&
+      !isOptional &&
       Array.isArray(document.parameters?.[name]) &&
       document.parameters[name].length === 0,
   )
@@ -1818,6 +1903,19 @@ const Preview = ({
               ))}
             </Menu.Dropdown>
           </Menu>
+        )}
+        {pageOnly && canAddParts(document.type) && (
+          <Button
+            className="ribbon-add-part"
+            variant="subtle"
+            color="gray"
+            size="compact-sm"
+            leftSection={<Icon icon="plus" size={16} />}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={addPart}
+          >
+            הוספת חלק
+          </Button>
         )}
         {itemTools && <div className="ribbon-item-tools">{itemTools}</div>}
         <div className="preview-tools">

@@ -1,6 +1,6 @@
 import { Plugin, Selection } from "@tiptap/pm/state"
 import type { Editor } from "@tiptap/react"
-import { embedImages, getImageFiles, insertImages } from "./images"
+import { embedImages, getImageFiles, insertImages, getFileName } from "./images"
 import { Link } from "@mantine/tiptap"
 import Highlight from "@tiptap/extension-highlight"
 import Image from "@tiptap/extension-image"
@@ -17,6 +17,12 @@ const DocumentImage = Image.extend({
   addAttributes() {
     return {
       ...this.parent?.(),
+      alt: {
+        default: null,
+        parseHTML: (element) =>
+          getFileName(element.getAttribute("src") ?? "") ??
+          element.getAttribute("alt"),
+      },
       // In percents of the text's width. Without one it has its own size.
       width: {
         default: null,

@@ -8,6 +8,7 @@ import { getDateParts } from "./dates"
 import { showFailureMessage } from "./ui-utilities"
 import { getTemplates } from "./templateRegistry"
 import { TypstClient } from "./typstClient"
+import { ADDED_PARTS, getPartsPlan } from "./documentParts"
 
 import { TEMPLATES, LIBRARY_CODE } from "./templates"
 
@@ -236,6 +237,8 @@ export interface TemplateParameter {
   defaultContent?: JSONContent
   tutorial?: React.ReactNode
   variadic?: boolean
+  // Starts without items, unlike other fields that repeat.
+  isOptional?: boolean
   children?: TemplateParameter[]
   errorChecker?: (v: string) => string | undefined
   typstChecker?: (v: JSONContent) => string | undefined
@@ -343,6 +346,10 @@ const prepareDocument = async (document: OCDocument) => {
     templates[document.type].parameters,
     templateParameters,
   )
+  // Templates don't know about these, so they're added to what they return.
+  const plan = getPartsPlan(document, templateParameters[ADDED_PARTS] ?? [])
+  delete templateParameters[ADDED_PARTS]
+  compiler.addSource("/parts.json", JSON.stringify(plan))
   if (postprocess) {
     try {
       await postprocess(templateParameters)
@@ -438,7 +445,7 @@ const prepareDocument = async (document: OCDocument) => {
     ..json("parameters.json")
   ) } else { (body) => body }
   
-  #${document.type}(..json("templateParameters.json"))
+  #arrange-parts(${document.type}(..json("templateParameters.json")), json("parts.json"))
         `.trim(),
   )
 
@@ -484,7 +491,7 @@ const runWordQuery = async (document: OCDocument) => {
   )
   compiler.addSource("/word.typ",
     `#import "word-lib.typ": *
-#metadata(${document.type}(..json("templateParameters.json"))) <word-body>`,
+#metadata(arrange-parts(${document.type}(..json("templateParameters.json")), json("parts.json"))) <word-body>`,
   )
 
   try {

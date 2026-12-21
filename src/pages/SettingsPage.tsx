@@ -14,6 +14,7 @@ import {
   syncNow,
   useSyncStatus,
 } from "../autoSync"
+import OldSiteLink from "../components/OldSiteLink"
 import { OtherDocumentsQuestion } from "../components/SyncStatus"
 import { formatRelativeDate } from "../relativeDate"
 import { getLocalStorageCopy, setLocalStorageCopy } from "../utilities"
@@ -358,6 +359,7 @@ const SettingsPage = () => {
         <Icon icon="upload" />
         גררו לכאן פורמט נוסף של מסמך כדי להוסיף אותו או לחצו כדי לבחור
       </Dropzone>
+      <OldSiteLink />
       <p className="version">
         גרסת האתר: {new Date(version.date).toLocaleString("he-il")}
       </p>

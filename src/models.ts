@@ -12,6 +12,8 @@ export interface OCDocument {
   da?: string[]
   forCivillians?: boolean
   parameters?: Record<string, any>
+  // The titles of the template's parts that were taken out of the document.
+  hiddenParts?: string[]
   settings?: Settings
   overrideSettings?: boolean
   // Whether it's synced with Google, when the person chose it.

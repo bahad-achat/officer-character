@@ -295,50 +295,143 @@
   context post-signature-state.final()
 }
 
+// ---- Parts that people add to a document, and parts that they take out
 
+#let plain-text(it) = {
+  if type(it) == str {
+    it
+  } else if type(it) != content {
+    ""
+  } else if it.has("text") {
+    plain-text(it.text)
+  } else if it.has("children") {
+    it.children.map(plain-text).join("")
+  } else if it.has("body") {
+    plain-text(it.body)
+  } else if it.has("child") {
+    plain-text(it.child)
+  }
+}
+#let only-letters(it) = {
+  let text = plain-text(it)
+  if text == none { "" } else { text.replace(regex("[^\\p{L}\\p{N}]"), "") }
+}
 
+// The plan has the titles of the template's parts, the places of those that are
+// hidden, and the added ones, each with the place of the part that it's before.
+#let arrange-parts(body, plan) = {
+  let added = plan.added.map(part => (
+    before: part.before,
+    title: if part.title != "" { strong(part.title) },
+    text: if part.content != "" { eval(part.content, mode: "markup") },
+  )).filter(part => part.title != none or part.text != none)
+  if added.len() == 0 and plan.hidden.len() == 0 {
+    return body
+  }
 
+  let sequence = [].func()
+  let styled = text(red)[a].func()
+  let titles = plan.titles.map(only-letters)
+  let in-order(part) = part.title + if part.title != none and part.text != none { parbreak() } + part.text
+  let find(text, from, exact) = range(from, titles.len()).find(i => if exact {
+    text == titles.at(i)
+  } else {
+    text.starts-with(titles.at(i))
+  })
+  let as-paragraphs(parts) = parts.map(part => parbreak() + in-order(part) + parbreak()).join()
+  let is-before(part, start, end) = part.before != none and part.before >= start and part.before <= end
 
+  if plan.kind == "headings" {
+    let children = if body.func() == sequence { body.children } else { (body,) }
+    if plan.nested {
+      children = children.map(child => if child.func() == sequence { child.children } else { (child,) }).flatten()
+    }
+    let result = ()
+    let next = 0
+    let hiding = false
+    for child in children {
+      let part = if child.func() == strong { find(only-letters(child), next, true) }
+      if part != none {
+        result.push(as-paragraphs(added.filter(it => is-before(it, next, part))))
+        next = part + 1
+        hiding = part in plan.hidden
+      }
+      if not hiding { result.push(child) }
+    }
+    result.push(as-paragraphs(added.filter(it => it.before == none or it.before >= next)))
+    return result.join()
+  }
 
+  if plan.kind == "items" {
+    // First what is on the page, since empty parts may not be there.
+    let collect(it) = if type(it) != content {
+      ()
+    } else if it.func() == enum.item {
+      (it,)
+    } else if it.func() in (sequence, enum) {
+      it.children.map(collect).flatten()
+    } else if it.func() == styled {
+      collect(it.child)
+    } else {
+      ()
+    }
+    let places = ()
+    let next = 0
+    for item in collect(body) {
+      let place = find(only-letters(item), next, false)
+      places.push(place)
+      if place != none { next = place + 1 }
+    }
 
+    if places.len() > 0 {
+      let as-items(parts) = parts.map(part => enum.item(in-order(part)))
+      let arrange-item(item, index) = {
+        let place = places.at(index)
+        let previous = places.slice(0, index).filter(it => it != none).at(-1, default: -1)
+        let result = ()
+        if place != none {
+          result += as-items(added.filter(it => is-before(it, previous + 1, place)))
+        }
+        if place == none or place not in plan.hidden { result.push(item) }
+        if index == places.len() - 1 {
+          let last = if place == none { previous } else { place }
+          result += as-items(added.filter(it => it.before == none or it.before > last))
+        }
+        result
+      }
+      // Returns the new content, and how many items there were until its end.
+      let arrange(it, index) = {
+        if it.func() == enum.item {
+          (arrange-item(it, index).join([ ]), index + 1)
+        } else if it.func() == enum {
+          let (children, ..fields) = it.fields()
+          let items = ()
+          for item in children {
+            items += arrange-item(item, index)
+            index += 1
+          }
+          (if items.len() > 0 { enum(..fields, ..items) }, index)
+        } else if it.func() == sequence {
+          let children = ()
+          for child in it.children {
+            let (new, after) = arrange(child, index)
+            children.push(new)
+            index = after
+          }
+          (children.join(), index)
+        } else if it.func() == styled {
+          let (new, after) = arrange(it.child, index)
+          (styled(new, it.styles), after)
+        } else {
+          (it, index)
+        }
+      }
+      return arrange(body, 0).at(0)
+    }
 
+    // All of the parts are empty, so the added ones are the whole list.
+    return body + enum(..added.map(part => enum.item(in-order(part))))
+  }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+  body + as-paragraphs(added)
+}

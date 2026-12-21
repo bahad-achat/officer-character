@@ -230,6 +230,21 @@ const letterAt = ({ places, letters }: Layout, place: number) => {
   return undefined
 }
 
+/** What's seen of the pages, between the bars that are over them on phones. */
+const getVisiblePart = (view: HTMLElement) => {
+  const bounds = view.getBoundingClientRect()
+  const ribbon = view.querySelector(".page-ribbon")?.getBoundingClientRect()
+  const actions = window.document.querySelector(".editor-actions")
+  const covered =
+    actions && getComputedStyle(actions).position === "fixed"
+      ? actions.getBoundingClientRect().top
+      : Infinity
+  return {
+    top: Math.max(bounds.top, ribbon?.bottom ?? 0),
+    bottom: Math.min(bounds.bottom, covered),
+  }
+}
+
 const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
   (
     {
@@ -718,10 +733,11 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
         scrollToCaret.current = false
         const bounds = view.getBoundingClientRect()
         const margin = 48
-        if (caret.box.top < bounds.top + margin + 52) {
-          view.scrollTop -= bounds.top + margin + 52 - caret.box.top
-        } else if (caret.box.bottom > bounds.bottom - margin) {
-          view.scrollTop += caret.box.bottom - bounds.bottom + margin
+        const { top, bottom } = getVisiblePart(view)
+        if (caret.box.top < top + margin) {
+          view.scrollTop -= top + margin - caret.box.top
+        } else if (caret.box.bottom > bottom - margin) {
+          view.scrollTop += caret.box.bottom - bottom + margin
         }
         // A page that is wider than the screen also moves sideways.
         const side = 6

@@ -71,6 +71,9 @@ export const TemplatePage = ({ type }: { type: string }) => {
   )
 }
 
+// A keyboard that opens by itself would hide half of the list.
+const IS_TOUCH = window.matchMedia("(pointer: coarse)").matches
+
 const TemplateGallery = ({
   initialType,
   initialName = "",
@@ -195,7 +198,7 @@ const TemplateGallery = ({
         leftSection={<Icon icon="search" />}
         placeholder="חיפוש סוג מסמך"
         aria-label="חיפוש סוג מסמך"
-        data-autofocus={!initialType || undefined}
+        data-autofocus={(!initialType && !IS_TOUCH) || undefined}
       />
 
       <div className="gallery-sections">
@@ -273,6 +276,9 @@ export const openNewDocument = ({
   modals.open({
     title: "מסמך חדש",
     size: 960,
+    // It covers the whole screen of a phone, so nothing under it can move, and
+    // nothing has to come between the finger and the list.
+    lockScroll: !IS_TOUCH,
     // The new document takes it.
     returnFocus: false,
     classNames: { content: "gallery-dialog", body: "gallery-body" },
