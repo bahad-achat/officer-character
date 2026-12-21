@@ -4,15 +4,11 @@ import Icon from "../components/Icon"
 import { getLocalStorage, setLocalStorage, useLocalStorage } from "../hooks"
 import { useCurrentUser } from "../useCurrentUser"
 import { GoogleAuthProvider, signInWithPopup, signOut } from "firebase/auth"
-import { auth, firestore } from "../firebase"
-import { doc, getDoc, setDoc } from "firebase/firestore"
+import { auth } from "../firebase"
+import { downloadFromGoogle, saveToGoogle, SyncError } from "../googleSync"
 import { useState } from "react"
-import {
-  getLocalStorageCopy,
-  promiseToSuccessPromise,
-  setLocalStorageCopy,
-} from "../utilities"
-import { showSuccessOrFailure } from "../ui-utilities"
+import { getLocalStorageCopy, setLocalStorageCopy } from "../utilities"
+import { showFailureMessage, showSuccessMessage } from "../ui-utilities"
 import { Dropzone } from "@mantine/dropzone"
 import { modals } from "@mantine/modals"
 import SettingsEditor from "../components/SettingsEditor"
@@ -49,6 +45,65 @@ export interface Settings {
 
 const google = new GoogleAuthProvider()
 
+/** Asks what to do with documents that are only in Google, or newer there. */
+const askAboutUnseen = (names: string[]) =>
+  new Promise<boolean | undefined>((resolve) => {
+    const shown = names.slice(0, 5)
+    modals.openConfirmModal({
+      title: "ב-Google יש מסמכים שלא נמצאים כאן",
+      children: (
+        <>
+          <p>שמירה עכשיו תמחק אותם משם. לצרף אותם קודם למסמכים שכאן?</p>
+          <ul>
+            {shown.map((name) => (
+              <li key={name}>{name}</li>
+            ))}
+            {names.length > shown.length && (
+              <li>ועוד {names.length - shown.length}</li>
+            )}
+          </ul>
+        </>
+      ),
+      labels: { confirm: "צירוף ושמירה", cancel: "מחיקה מ-Google" },
+      cancelProps: { color: "red", variant: "subtle" },
+      onConfirm: () => resolve(true),
+      onCancel: () => resolve(false),
+      // Closing the dialog without choosing changes nothing.
+      onClose: () => setTimeout(() => resolve(undefined)),
+    })
+  })
+
+const showSyncFailure = (e: unknown) => {
+  console.error("Failed to sync with Google", e)
+  showFailureMessage(
+    e instanceof SyncError
+      ? e.message
+      : "הסנכרון עם Google נכשל, אנא נסו שנית.",
+  )
+}
+
+const signIn = async () => {
+  try {
+    await signInWithPopup(auth, google)
+  } catch (e) {
+    const code = (e as { code?: string }).code
+    if (
+      code === "auth/popup-closed-by-user" ||
+      code === "auth/cancelled-popup-request"
+    ) {
+      return
+    }
+    console.error("Failed to sign in", e)
+    showFailureMessage(
+      code === "auth/popup-blocked"
+        ? "הדפדפן חסם את חלון ההתחברות. אפשרו חלונות קופצים לאתר הזה ונסו שנית."
+        : code === "auth/network-request-failed"
+          ? "אין חיבור לשרתים של Google."
+          : "ההתחברות ל-Google נכשלה, אנא נסו שנית.",
+    )
+  }
+}
+
 const SettingsPage = () => {
   const [settings, setSettings] = useLocalStorage<Settings>({
     key: "Settings",
@@ -65,6 +120,39 @@ const SettingsPage = () => {
   const [currentUser, loadingCurrentUser] = useCurrentUser()
   const [uploading, setUploading] = useState(false)
   const [downloading, setDownloading] = useState(false)
+
+  const save = async () => {
+    setUploading(true)
+    try {
+      if (await saveToGoogle(currentUser!, settings, askAboutUnseen)) {
+        showSuccessMessage("המידע בגוגל מעודכן כעת.")
+      }
+    } catch (e) {
+      showSyncFailure(e)
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  const load = async () => {
+    setDownloading(true)
+    try {
+      const { copies, ...result } = await downloadFromGoogle(
+        currentUser!,
+        settings,
+      )
+      setSettings(result.settings)
+      showSuccessMessage(
+        copies.length === 0
+          ? "המסמכים מגוגל נמצאים כעת."
+          : `המסמכים מגוגל נמצאים כעת. ${copies.length === 1 ? "מסמך אחד השתנה" : `${copies.length} מסמכים השתנו`} גם כאן וגם בגוגל, ושתי הגרסאות נשמרו: ${copies.join(", ")}`,
+      )
+    } catch (e) {
+      showSyncFailure(e)
+    } finally {
+      setDownloading(false)
+    }
+  }
 
   return (
     <Container>
@@ -93,7 +181,7 @@ const SettingsPage = () => {
           variant="default"
           leftSection={<Icon icon="google" />}
           mt="xs"
-          onClick={() => signInWithPopup(auth, google)}
+          onClick={signIn}
         >
           התחברות עם Google
         </Button>
@@ -101,110 +189,22 @@ const SettingsPage = () => {
       {!loadingCurrentUser && currentUser && !offline && (
         <>
           <ButtonGroup orientation="vertical" mt="xs" mb="md">
-            <Tooltip label="שומר את כל המסמכים בצורה לא מוצפנת בשרתים של גוגל ומוחק את המסמכים ששמורים שם כרגע. משתמשים אחרים לא יכולים לראות את המסמכים. בנוסף שומר את ההגדרות. החתימה לא נשמרת בשרת.">
+            <Tooltip label="שומר את כל המסמכים בצורה לא מוצפנת בשרתים של גוגל, במקום מה ששמור שם כרגע. משתמשים אחרים לא יכולים לראות את המסמכים. בנוסף שומר את ההגדרות. החתימה לא נשמרת בשרת.">
               <Button
                 variant="default"
                 loading={uploading}
                 leftSection={<Icon icon="floppy-disk" />}
-                onClick={async () => {
-                  setUploading(true)
-                  const data: any = {
-                    documents: getLocalStorage("Documents"),
-                  }
-                  const fieldsToSync = [
-                    "rank",
-                    "jobTitle",
-                    "slogan",
-                    "senderDetails",
-                    "fullName",
-                    "logos",
-                    "sex",
-                    "signatureWidth",
-                    "useDavidCLM",
-                    "compact",
-                    "lineDistance",
-                    "preset",
-                    "pluga",
-                    "greeting",
-                    "authorBorder",
-                  ]
-
-                  for (const key of fieldsToSync) {
-                    const typedKey = key as keyof Settings
-                    if (settings[typedKey] !== undefined) {
-                      data[key] = settings[typedKey]
-                    }
-                  }
-
-                  const successPromise = promiseToSuccessPromise(
-                    setDoc(doc(firestore, `/users/${currentUser}`), data),
-                  )
-                  showSuccessOrFailure(
-                    successPromise,
-                    "המידע בגוגל מעודכן כעת.",
-                    "אנא נסו שנית.",
-                  )
-                  await successPromise
-                  setUploading(false)
-                }}
+                onClick={save}
               >
                 שמירה ב-Google
               </Button>
             </Tooltip>
-            <Tooltip label="מוסיף את כל המסמכים שנשמרו במשתמש גוגל ומעדכן את ההגדרות.">
+            <Tooltip label="מוסיף את כל המסמכים שנשמרו במשתמש גוגל ומעדכן את ההגדרות. מסמך שהשתנה גם כאן וגם שם נשמר פעמיים.">
               <Button
                 variant="default"
                 leftSection={<Icon icon="rotate" />}
                 loading={downloading}
-                onClick={async () => {
-                  setDownloading(true)
-                  const successPromise = promiseToSuccessPromise(
-                    getDoc(doc(firestore, `/users/${currentUser}`)).then(
-                      (r) => {
-                        const data = r.data()
-                        if (data) {
-                          setLocalStorage("Documents", {
-                            ...getLocalStorage("Documents"),
-                            ...data.documents,
-                          })
-
-                          const newSettings = { ...settings }
-                          const fieldsToSync = [
-                            "rank",
-                            "jobTitle",
-                            "slogan",
-                            "senderDetails",
-                            "fullName",
-                            "logos",
-                            "sex",
-                            "signatureWidth",
-                            "useDavidCLM",
-                            "compact",
-                            "lineDistance",
-                            "preset",
-                            "pluga",
-                            "greeting",
-                            "authorBorder",
-                          ]
-
-                          for (const key of fieldsToSync) {
-                            if (data[key] !== undefined) {
-                              newSettings[key as keyof Settings] = data[key]
-                            }
-                          }
-                          setSettings(newSettings)
-                        }
-                      },
-                    ),
-                  )
-                  showSuccessOrFailure(
-                    successPromise,
-                    "המסמכים מגוגל נמצאים כעת.",
-                    "אנא נסו שנית.",
-                  )
-                  await successPromise
-                  setDownloading(false)
-                }}
+                onClick={load}
               >
                 הורדה מ-Google
               </Button>

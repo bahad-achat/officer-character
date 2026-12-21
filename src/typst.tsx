@@ -363,6 +363,10 @@ const prepareDocument = async (document: OCDocument) => {
   let i = 0
   for (const logo of settings.logos ?? []) {
     const uploadedLogo = settings.uploadedLogos?.find((l) => l.id === logo)
+    if (!uploadedLogo && !logo.startsWith("/") && !logo.startsWith("http")) {
+      // It was uploaded in another browser, so it's missing here.
+      continue
+    }
     if (uploadedLogo) {
       const logoName = `assets/${uploadedLogo.id}.${uploadedLogo.extension}`
       cachedMapShadowBase64(compiler, "/" + logoName, uploadedLogo.data)
