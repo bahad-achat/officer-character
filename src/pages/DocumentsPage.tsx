@@ -17,12 +17,13 @@ import {
 } from "../components/NewDocument"
 import OldSiteLink from "../components/OldSiteLink"
 import SyncStatus from "../components/SyncStatus"
+import { importBackup } from "../documentImport"
 import { getLocalStorage, useLocalStorage } from "../hooks"
-import { OCDocument, OCDocuments } from "../models"
+import { isSavedByMistake, OCDocument, OCDocuments } from "../models"
 import { formatFullDate, formatRelativeDate } from "../relativeDate"
 import { getStartTypes, loadPictures, useStartRowMemory } from "../startRow"
 import { getTemplates } from "../templateRegistry"
-import { showFailureMessage } from "../ui-utilities"
+import { showFailureMessage, showSuccessMessage } from "../ui-utilities"
 import {
   isWordFile,
   loadWordImport,
@@ -30,6 +31,9 @@ import {
   showWordImportFailure,
   WORD_MIME_TYPE,
 } from "../word"
+
+// A format that a person added in another browser, and isn't in this one.
+const UNKNOWN_FORMAT = "פורמט שלא נמצא כאן"
 
 // With only a few documents, the search is just another thing to look at.
 const MIN_DOCUMENTS_FOR_SEARCH = 5
@@ -178,16 +182,43 @@ const DocumentsPage = () => {
         await importWordDocument(file)
         continue
       }
-      try {
-        const document = JSON.parse(await file.text())
-        setDocuments((d) => ({
-          ...d,
-          [file.name.split(".").slice(0, -1).join(".")]: document,
-        }))
-      } catch (e) {
-        console.error("Failed to import a backup", e)
-        showFailureMessage(`הקובץ "${file.name}" אינו גיבוי תקין של מסמך.`)
-      }
+      await importBackupFile(file)
+    }
+  }
+
+  const importBackupFile = async (file: File) => {
+    let content: unknown
+    try {
+      content = JSON.parse(await file.text())
+    } catch (ignored) {}
+    const name = file.name.split(".").slice(0, -1).join(".")
+    const backup = importBackup(
+      getLocalStorage<OCDocuments>("Documents"),
+      name,
+      content,
+    )
+    if (!backup) {
+      showFailureMessage(`הקובץ "${file.name}" אינו גיבוי תקין של מסמך.`)
+      return
+    }
+    const { documents, added, isWhole } = backup
+    if (added.length > 0) {
+      setDocuments(documents)
+    }
+    if (isWhole) {
+      showSuccessMessage(
+        added.length === 0
+          ? "כל המסמכים שבגיבוי כבר נמצאים כאן."
+          : added.length === 1
+            ? `נוסף מסמך אחד מהגיבוי: "${added[0]}"`
+            : `נוספו ${added.length} מסמכים מהגיבוי.`,
+      )
+    } else if (added.length === 0) {
+      showSuccessMessage(`המסמך "${name}" כבר נמצא כאן.`)
+    } else if (added[0] !== name) {
+      showSuccessMessage(
+        `כבר יש כאן מסמך אחר בשם "${name}", ולכן זה שבקובץ נוסף בשם "${added[0]}".`,
+      )
     }
   }
 
@@ -200,10 +231,14 @@ const DocumentsPage = () => {
   const names = useMemo(() => {
     const lastEdited = (name: string) =>
       new Date(documents[name].modificationDate).getTime() || 0
-    return Object.keys(documents).sort((a, b) => lastEdited(b) - lastEdited(a))
+    // Whatever else was saved there by mistake isn't shown, and stays saved.
+    return Object.keys(documents)
+      .filter((name) => !isSavedByMistake(documents[name]))
+      .sort((a, b) => lastEdited(b) - lastEdited(a))
   }, [documents])
   const theme = useMantineTheme()
-  const typeName = (name: string) => templates[documents[name].type]?.name
+  const typeName = (name: string) =>
+    templates[documents[name].type]?.name ?? UNKNOWN_FORMAT
   // Every type of document has a color of its own.
   const typeColor = (name: string) => {
     const color = templates[documents[name].type]?.color
@@ -211,7 +246,7 @@ const DocumentsPage = () => {
   }
   const query = search.trim()
   const shownNames = names.filter(
-    (name) => name.includes(query) || typeName(name)?.includes(query),
+    (name) => name.includes(query) || typeName(name).includes(query),
   )
 
   return (

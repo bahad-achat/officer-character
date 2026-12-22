@@ -53,7 +53,8 @@ const performMigrations = () => {
     dirty = true
   }
   for (const documentName in documents) {
-    if (typeof documents[documentName].to === "string") {
+    // An entry may be empty, or a file that was saved there by mistake.
+    if (typeof documents[documentName]?.to === "string") {
       documents[documentName].to = [documents[documentName].to]
       dirty = true
     }

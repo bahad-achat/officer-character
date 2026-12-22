@@ -24,6 +24,7 @@ import {
 } from "react"
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom"
 import { useSyncStatus } from "../sync/autoSync"
+import Container from "../components/Container"
 import Icon from "../components/Icon"
 import DocumentParts from "../components/DocumentParts"
 import FormSection from "../components/FormSection"
@@ -38,7 +39,7 @@ import {
   useLocalStorage,
   useSaveFailed,
 } from "../hooks"
-import { OCDocument, OCDocuments } from "../models"
+import { isSavedByMistake, OCDocument, OCDocuments } from "../models"
 import { flushDeferred } from "../deferred"
 import { setIn } from "../pageFields"
 import { deleteSnapshot } from "../previewCache"
@@ -654,13 +655,69 @@ const MissingDocument = ({ name }: { name: string }) => {
   return <Navigate to="/" replace />
 }
 
+/** A document of a format that a person added in another browser. */
+const UnknownFormat = ({ name }: { name: string }) => {
+  const navigate = useNavigate()
+  const [documents, setDocuments] = useLocalStorage<OCDocuments>({
+    key: "Documents",
+    defaultValue: {},
+  })
+
+  const deleteDocument = () =>
+    modals.openConfirmModal({
+      title: "מחיקת המסמך",
+      children: `למחוק את "${name}"? אי אפשר לשחזר אותו לאחר המחיקה.`,
+      labels: { confirm: "מחיקה", cancel: "ביטול" },
+      confirmProps: { color: "red" },
+      onConfirm: () => {
+        const rest = { ...documents }
+        delete rest[name]
+        setDocuments(rest)
+        navigate("/")
+      },
+    })
+
+  return (
+    <Container>
+      <div className="empty">
+        <h2>המסמך "{name}" לא נפתח כאן</h2>
+        <p>
+          הוא נכתב בפורמט שלא נמצא בדפדפן הזה. אם הוספתם את הפורמט במכשיר אחר,
+          הוסיפו אותו גם כאן ב
+          <Anchor component={Link} to="/settings" fz="inherit">
+            הגדרות
+          </Anchor>
+          , והמסמך ייפתח כרגיל. המסמך עצמו שמור ולא השתנה.
+        </p>
+        <div className="empty-actions">
+          <Button component={Link} to="/">
+            חזרה למסמכים
+          </Button>
+          <Button
+            variant="default"
+            onClick={() => downloadJson(documents[name], name + ".json")}
+          >
+            הורדת גיבוי
+          </Button>
+          <Button variant="subtle" color="red" onClick={deleteDocument}>
+            מחיקה
+          </Button>
+        </div>
+      </div>
+    </Container>
+  )
+}
+
 const DocumentPage = () => {
   const { document: documentName = "" } = useParams()
   const [status] = useState(() => {
     const documents = getLocalStorage<OCDocuments>("Documents")
     const document = documents[documentName]
-    if (!document) {
+    if (isSavedByMistake(document)) {
       return "missing"
+    }
+    if (!getTemplates()[document.type]) {
+      return "unknown"
     }
     // Backwards compatibility with string da's.
     if (typeof document.da === "string") {
@@ -672,6 +729,8 @@ const DocumentPage = () => {
 
   return status === "missing" ? (
     <MissingDocument name={documentName} />
+  ) : status === "unknown" ? (
+    <UnknownFormat name={documentName} />
   ) : (
     <DocumentEditor documentName={documentName} />
   )

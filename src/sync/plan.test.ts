@@ -90,9 +90,9 @@ describe("a change on both sides", () => {
       documents: { a: theirs },
       synced: { a: day(1) },
     })
-    expect(result.google).toEqual({ a: ours, "a (מ-Google)": theirs })
-    expect(result.here).toEqual({ "a (מ-Google)": theirs })
-    expect(result.copies).toEqual(["a (מ-Google)"])
+    expect(result.google).toEqual({ a: ours, "a (גרסה נוספת)": theirs })
+    expect(result.here).toEqual({ "a (גרסה נוספת)": theirs })
+    expect(result.copies).toEqual(["a (גרסה נוספת)"])
   })
 
   it("doesn't copy an earlier version that has nothing else", () => {
@@ -105,15 +105,82 @@ describe("a change on both sides", () => {
     expect(result.copies).toEqual([])
   })
 
-  it("doesn't keep the same version twice", () => {
+  it.each(["a (גרסה נוספת)", "a (מ-Google)"])(
+    "doesn't keep the same version twice, as %s",
+    (copy) => {
+      const ours = createDocument("שלי", 3)
+      const theirs = createDocument("שלהם", 4)
+      const result = plan({
+        local: { a: ours },
+        documents: { a: theirs, [copy]: ours },
+      })
+      expect(result.copies).toEqual([])
+      expect(result.here.a).toEqual(theirs)
+    },
+  )
+
+  it("gives a third version a name of its own", () => {
     const ours = createDocument("שלי", 3)
     const theirs = createDocument("שלהם", 4)
     const result = plan({
-      local: { a: ours },
-      documents: { a: theirs, "a (מ-Google)": ours },
+      local: { a: ours, "a (גרסה נוספת)": createDocument("אחר", 1) },
+      documents: { a: theirs },
     })
-    expect(result.copies).toEqual([])
-    expect(result.here.a).toEqual(theirs)
+    expect(result.copies).toEqual(["a (גרסה נוספת 2)"])
+  })
+})
+
+describe("a file that was saved as a document by mistake", () => {
+  // What the old site saved when a backup of the storage was dropped on it.
+  const backup = { Documents: "{}", Settings: "{}" } as unknown as OCDocument
+
+  it("isn't brought from Google", () => {
+    const result = plan({ documents: { localStorage: backup } })
+    expect(result.here).toEqual({})
+    expect(result.google).toEqual({ localStorage: backup })
+  })
+
+  it("isn't sent to Google", () => {
+    const result = plan({ local: { localStorage: backup } })
+    expect(result.google).toEqual({})
+    expect(result.here).toEqual({})
+  })
+
+  it("stays on both sides after it was synced", () => {
+    const result = plan({
+      local: { localStorage: backup },
+      documents: { localStorage: backup },
+      synced: { localStorage: ["", ""] },
+    })
+    expect(result.here).toEqual({})
+    expect(result.google).toEqual({ localStorage: backup })
+    expect(result.deleted).toEqual({})
+  })
+
+  it("isn't deleted from Google when it's missing here", () => {
+    const result = plan({
+      documents: { localStorage: backup },
+      synced: { localStorage: ["", ""] },
+    })
+    expect(result.google).toEqual({ localStorage: backup })
+    expect(result.deleted).toEqual({})
+  })
+
+  it("isn't anything else that has no kind, which is synced as before", () => {
+    const odd = { title: "בלי סוג", parameters: {} } as unknown as OCDocument
+    const here = plan({ local: { a: odd } })
+    expect(here.google).toEqual({ a: odd })
+    const there = plan({ documents: { a: odd } })
+    expect(there.here).toEqual({ a: odd })
+  })
+
+  it("doesn't stop the documents next to it", () => {
+    const real = createDocument("טקסט", 2)
+    const result = plan({
+      local: { a: real, localStorage: backup },
+      documents: { localStorage: null as unknown as OCDocument },
+    })
+    expect(result.google.a).toEqual(real)
   })
 })
 
@@ -139,7 +206,7 @@ describe("the old site", () => {
       synced: { a: day(5) },
       format: undefined,
     })
-    expect(result.google).toEqual({ a: ours, "a (מ-Google)": theirs })
+    expect(result.google).toEqual({ a: ours, "a (גרסה נוספת)": theirs })
   })
 })
 

@@ -672,6 +672,14 @@ button.template:focus-visible {
   font-weight: 500;
 }
 
+.empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 24px;
+}
+
 .drop {
   margin-top: 16px;
   padding: 16px;

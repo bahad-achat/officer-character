@@ -75,7 +75,7 @@ let shownTooLarge = ""
 const showResult = ({ copies, tooLarge }: SyncResult) => {
   if (copies.length > 0) {
     showSuccessMessage(
-      `נערך גם כאן וגם במכשיר אחר, ושתי הגרסאות נשמרו: ${copies.join(", ")}`,
+      `היו שתי גרסאות שונות, כאן וב-Google, ושתיהן נשמרו: ${copies.join(", ")}`,
     )
   }
   if (tooLarge.length > 0 && tooLarge.join() !== shownTooLarge) {

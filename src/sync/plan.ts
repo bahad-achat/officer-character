@@ -1,4 +1,4 @@
-import type { OCDocument, OCDocuments } from "../models"
+import { isSavedByMistake, OCDocument, OCDocuments } from "../models"
 import type { Settings } from "../pages/SettingsPage"
 import { isKeptInGoogle } from "./state"
 
@@ -61,6 +61,10 @@ export interface SyncPlan {
 }
 
 const MAX_DELETED = 200
+
+// How the second version of a document is called, now and in the first days.
+const COPY_NAME = "גרסה נוספת"
+const COPY_NAMES = [COPY_NAME, "מ-Google"]
 
 const getDate = (document: OCDocument) => document.modificationDate ?? ""
 const getTime = (document: OCDocument) => new Date(getDate(document)).getTime()
@@ -160,7 +164,7 @@ export const planSync = ({
     const isKept = (document: OCDocument) =>
       Object.entries(all).some(
         ([other, copy]) =>
-          other.startsWith(`${name} (מ-Google`) &&
+          COPY_NAMES.some((kind) => other.startsWith(`${name} (${kind}`)) &&
           copy !== null &&
           isSame(copy, document),
       )
@@ -169,9 +173,9 @@ export const planSync = ({
       return
     }
     if (!isKept(theirs)) {
-      let copy = `${name} (מ-Google)`
+      let copy = `${name} (${COPY_NAME})`
       for (let i = 2; all[copy] !== undefined; i++) {
-        copy = `${name} (מ-Google ${i})`
+        copy = `${name} (${COPY_NAME} ${i})`
       }
       plan.here[copy] = theirs
       upload(copy, theirs)
@@ -188,6 +192,16 @@ export const planSync = ({
       if (last) {
         plan.dates[name] = last
       }
+    }
+
+    // A file that was added as a document by mistake stays where it is, and
+    // isn't brought to other places.
+    if (
+      (ours && isSavedByMistake(ours)) ||
+      (theirs && isSavedByMistake(theirs))
+    ) {
+      keep()
+      return
     }
 
     if (ours?.keepInGoogle === false) {

@@ -9,10 +9,10 @@ export const getPeople = (documents: OCDocuments) => {
       document.da = (document.da as string).split(",").map((x) => x.trim())
     }
 
-    for (const to of document.to ?? []) {
+    for (const to of document?.to ?? []) {
       list.add(to)
     }
-    for (const da of document.da ?? []) {
+    for (const da of document?.da ?? []) {
       list.add(da)
     }
   }
@@ -89,8 +89,6 @@ export const rankLists = [
     'רא"ל',
   ],
 ]
-
-
 
 /** Checks that the array is sorted by rank and valid */
 export const findPersonListErrors = (people: string[]): string | undefined => {

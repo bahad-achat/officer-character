@@ -6,7 +6,7 @@ import {
 } from "@mantine/core"
 import { useColorScheme } from "@mantine/hooks"
 import { useEffect } from "react"
-import { OCDocuments } from "./models"
+import { isSavedByMistake, OCDocuments } from "./models"
 import { getTemplates } from "./templateRegistry"
 import { TEMPLATES } from "./templates"
 
@@ -43,6 +43,7 @@ export const getRecentTypes = (documents: OCDocuments, max: number) => {
   const templates = getTemplates()
   const time = (date: string) => new Date(date).getTime() || 0
   const types = Object.values(documents)
+    .filter((document) => !isSavedByMistake(document))
     .sort((a, b) => time(b.modificationDate) - time(a.modificationDate))
     .map(({ type }) => type)
     .filter((type) => templates[type] !== undefined)
