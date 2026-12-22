@@ -675,6 +675,88 @@ button.template:focus-visible {
   text-align: center;
 }
 
+/* Tells whoever used the old site that it was renewed, once. */
+.renewal {
+  position: fixed;
+  z-index: 150;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  left: 16px;
+  width: min(340px, calc(100vw - 32px));
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.12);
+  font-size: 14px;
+  line-height: 1.55;
+  transition:
+    opacity 250ms cubic-bezier(0.23, 1, 0.32, 1),
+    transform 250ms cubic-bezier(0.23, 1, 0.32, 1);
+
+  @starting-style {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+.renewal strong {
+  display: block;
+  font-size: 15px;
+}
+
+.renewal p {
+  margin: 4px 0 12px;
+  color: var(--mantine-color-dimmed);
+}
+
+.renewal-close {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+}
+
+.renewal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .renewal {
+    transition: opacity 200ms ease;
+
+    @starting-style {
+      transform: none;
+    }
+  }
+}
+
+/* What is shown when the site broke while it was drawn. */
+.crash {
+  max-width: 440px;
+  margin: 15vh auto 0;
+  padding: 0 20px;
+  text-align: center;
+}
+
+.crash h1 {
+  margin: 0 0 8px;
+  font-size: 22px;
+}
+
+.crash p {
+  margin: 0 0 20px;
+  color: var(--mantine-color-dimmed);
+  line-height: 1.6;
+}
+
+.crash-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
 /* Readings */
 
 .question {

@@ -16,6 +16,8 @@ import "dayjs/locale/he"
 import { Notifications } from "@mantine/notifications"
 import MigrationStart from "./components/MigrationStart"
 import MigrationFinish from "./components/MigrationFinish"
+import ErrorBoundary from "./components/ErrorBoundary"
+import RenewalNotice from "./components/RenewalNotice"
 import { cssVariablesResolver, theme } from "./theme"
 
 // Every page except the main one is loaded only when it is first opened.
@@ -52,52 +54,58 @@ const App = ({ onPageShown }: { onPageShown: () => void }) => {
           cssVariablesResolver={cssVariablesResolver}
         >
           <Notifications />
-          <Router>
-            <ModalsProvider>
-              <Header />
-              <div className="app-content">
-                <MigrationStart />
-                <Suspense fallback={<Loader mt="xl" />}>
-                  <Routes>
-                    <Route path="/" Component={DocumentsPage} />
-                    <Route path="/guide" Component={GuidePage} />
-                    <Route
-                      path="/finish-migration"
-                      Component={MigrationFinish}
-                    />
-                    <Route path="/documents" Component={DocumentsPage} />
-                    <Route
-                      path="/documents/:document"
-                      Component={DocumentPage}
-                    />
-                    <Route path="/readings" Component={ReadingsPage} />
-                    <Route
-                      path="/readings/practice"
-                      Component={ReadingsPracticePage}
-                    />
-                    <Route
-                      path="/readings/chapters"
-                      Component={ReadingsChaptersPage}
-                    />
-                    <Route path="/settings" Component={SettingsPage} />
-                    <Route path="/documents/new" Component={NewDocumentPage} />
-                    <Route
-                      path="*"
-                      element={
-                        <p style={{ marginTop: 40 }}>
-                          העמוד הזה לא קיים.{" "}
-                          <Anchor component={Link} to="/" fz="inherit">
-                            למסמכים
-                          </Anchor>
-                        </p>
-                      }
-                    />
-                  </Routes>
-                  <PageShown onShown={onPageShown} />
-                </Suspense>
-              </div>
-            </ModalsProvider>
-          </Router>
+          <ErrorBoundary>
+            <Router>
+              <ModalsProvider>
+                <Header />
+                <div className="app-content">
+                  <MigrationStart />
+                  <Suspense fallback={<Loader mt="xl" />}>
+                    <Routes>
+                      <Route path="/" Component={DocumentsPage} />
+                      <Route path="/guide" Component={GuidePage} />
+                      <Route
+                        path="/finish-migration"
+                        Component={MigrationFinish}
+                      />
+                      <Route path="/documents" Component={DocumentsPage} />
+                      <Route
+                        path="/documents/:document"
+                        Component={DocumentPage}
+                      />
+                      <Route path="/readings" Component={ReadingsPage} />
+                      <Route
+                        path="/readings/practice"
+                        Component={ReadingsPracticePage}
+                      />
+                      <Route
+                        path="/readings/chapters"
+                        Component={ReadingsChaptersPage}
+                      />
+                      <Route path="/settings" Component={SettingsPage} />
+                      <Route
+                        path="/documents/new"
+                        Component={NewDocumentPage}
+                      />
+                      <Route
+                        path="*"
+                        element={
+                          <p style={{ marginTop: 40 }}>
+                            העמוד הזה לא קיים.{" "}
+                            <Anchor component={Link} to="/" fz="inherit">
+                              למסמכים
+                            </Anchor>
+                          </p>
+                        }
+                      />
+                    </Routes>
+                    <PageShown onShown={onPageShown} />
+                  </Suspense>
+                </div>
+                <RenewalNotice />
+              </ModalsProvider>
+            </Router>
+          </ErrorBoundary>
         </MantineProvider>
       </DatesProvider>
     </DirectionProvider>

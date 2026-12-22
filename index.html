@@ -201,6 +201,41 @@
         })()
       </script>
     </div>
+    <script>
+      // When the site itself doesn't come up, the old one is a click away. It
+      // opens the same saved documents, and the choice is remembered.
+      ;(() => {
+        const offer = () => {
+          if (window.siteShown || document.getElementById("old-site-offer")) {
+            return
+          }
+          const box = document.createElement("div")
+          box.id = "old-site-offer"
+          box.dir = "rtl"
+          box.style.cssText =
+            "position:fixed;z-index:1000;left:16px;bottom:16px;max-width:calc(100vw - 32px);box-sizing:border-box;padding:12px 16px;border:1px solid rgba(128,128,128,.35);border-radius:10px;background:#fff;color:#171717;font:15px/1.5 system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.12)"
+          box.append("האתר לא נטען? ")
+          const link = document.createElement("a")
+          link.textContent = "מעבר לאתר הישן"
+          link.href = "/old/index.html#" + location.pathname + location.search
+          link.style.cssText = "color:#5f3594;font-weight:600"
+          link.onclick = () => {
+            try {
+              localStorage.setItem("Site Version", '"old"')
+            } catch (ignored) {}
+          }
+          box.append(link)
+          document.body.append(box)
+        }
+        // A file that didn't arrive, or code that failed before anything was
+        // drawn. A slow network gets the offer too, and loses it when the
+        // site is shown.
+        const soon = () => setTimeout(offer, 3000)
+        window.addEventListener("error", soon, true)
+        window.addEventListener("unhandledrejection", soon)
+        setTimeout(offer, 20000)
+      })()
+    </script>
     <script type="module" src="/src/main.tsx"></script>
     <div id="mapContainer" style="max-height: 0px; overflow: hidden"></div>
   </body>

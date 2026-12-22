@@ -14,6 +14,7 @@ import "./index.css"
 import { getLocalStorage, setLocalStorage } from "./hooks.ts"
 import { Settings } from "./pages/SettingsPage.tsx"
 import { OCDocuments } from "./models.ts"
+import "./oldSite.ts"
 
 const performMigrations = () => {
   const settings = getLocalStorage<Settings>("Settings")
@@ -94,6 +95,9 @@ const onPageShown = () => {
     return
   }
   started = true
+  // The offer of the old site in index.html is for when this doesn't happen.
+  window.siteShown = true
+  document.getElementById("old-site-offer")?.remove()
   setTimeout(() =>
     Promise.race([initializeTypst(), wait(MAX_COMPILER_WAIT_MS)]).finally(
       () => {
