@@ -92,6 +92,15 @@
     },
     full: true,
   )
+  // The text of an item takes the whole width. Without this its lines are
+  // justified to its longest line, and stretch as the line after them fills.
+  let is-wide(it) = it.body.func() == block and it.body.has("width") and it.body.width == 100%
+  show enum.item: it => if is-wide(it) { it } else {
+    enum.item(it.number, block(width: 100%, it.body))
+  }
+  show list.item: it => if is-wide(it) { it } else {
+    list.item(block(width: 100%, it.body))
+  }
   set table(
     // align: center + horizon,
     fill: (x, y) => {
