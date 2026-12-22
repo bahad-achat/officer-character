@@ -1,4 +1,5 @@
 import { ActionIcon, Button, Loader, Menu, Tooltip } from "@mantine/core"
+import { notifications } from "@mantine/notifications"
 import { Editor } from "@tiptap/react"
 import {
   CSSProperties,
@@ -72,6 +73,7 @@ import { defer } from "../deferred"
 import { loadSnapshot, PageSnapshot, saveSnapshot } from "../previewCache"
 import { TEMPLATES } from "../templates"
 import PageEditor, { PageEditing } from "./PageEditor"
+import PartsMenu from "./PartsMenu"
 import PageTextEditor, {
   EditingStart,
   getHistoryKey,
@@ -1199,6 +1201,52 @@ const Preview = ({
     )
   }
 
+  /** Takes a part of the template out of the document, or brings it back. */
+  const setPartHidden = (title: string, hidden: boolean) => {
+    const { hiddenParts = [] } = latest.current.editing.document
+    stopEditing()
+    updateProperties({
+      hiddenParts: [
+        ...hiddenParts.filter((other) => other !== title),
+        ...(hidden ? [title] : []),
+      ],
+    })
+  }
+
+  /** The part is gone from the page, so the way back is offered right there. */
+  const hidePart = (title: string) => {
+    setPartHidden(title, true)
+    const id = "part-hidden"
+    notifications.hide(id)
+    notifications.show({
+      id,
+      autoClose: 8000,
+      message: (
+        <span className="part-hidden-message">
+          החלק &quot;{title}&quot; הוסר מהמסמך. מה שנכתב בו נשמר.
+          <Button
+            variant="subtle"
+            size="compact-sm"
+            onClick={() => {
+              setPartHidden(title, false)
+              notifications.hide(id)
+            }}
+          >
+            החזרה
+          </Button>
+        </span>
+      ),
+    })
+  }
+
+  const removeAddedPart = (id: string) =>
+    setItems(
+      [ADDED_PARTS],
+      getAddedParts(latest.current.editing.document).filter(
+        (part) => part.id !== id,
+      ),
+    )
+
   const addItem = (item: PageItem) => {
     if (item.parameter.name === ADDED_PARTS) {
       addPart()
@@ -1802,6 +1850,31 @@ const Preview = ({
       )}
     </>
   )
+  // A part of the template is taken out from where it is written.
+  const typedPart =
+    typedField?.kind === "parameter" && canAddParts(document.type)
+      ? findPartOfField(document, typedField.path)?.part
+      : undefined
+  const partTools = typedPart && (
+    <Tooltip label={`הסרת החלק "${typedPart.title}" מהמסמך`} position="right">
+      <ActionIcon
+        className="part-tool"
+        variant="default"
+        size={28}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => hidePart(typedPart.title)}
+        aria-label={`הסרת החלק ${typedPart.title} מהמסמך`}
+      >
+        <Icon icon="eye-off" size={16} />
+      </ActionIcon>
+    </Tooltip>
+  )
+  const lineTools = (itemTools || partTools) && (
+    <>
+      {itemTools}
+      {partTools}
+    </>
+  )
   // Lists that were emptied in the form have nothing on the page to click on.
   const emptyLists = parameters.filter(
     ({ name, variadic, isOptional }) =>
@@ -1934,20 +2007,15 @@ const Preview = ({
             </Menu.Dropdown>
           </Menu>
         )}
-        {pageOnly && canAddParts(document.type) && (
-          <Button
-            className="ribbon-add-part"
-            variant="subtle"
-            color="gray"
-            size="compact-sm"
-            leftSection={<Icon icon="plus" size={16} />}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={addPart}
-          >
-            הוספת חלק
-          </Button>
+        {canAddParts(document.type) && (
+          <PartsMenu
+            document={document}
+            addPart={addPart}
+            setHidden={setPartHidden}
+            removeAdded={removeAddedPart}
+          />
         )}
-        {itemTools && <div className="ribbon-item-tools">{itemTools}</div>}
+        {lineTools && <div className="ribbon-item-tools">{lineTools}</div>}
         <div className="preview-tools">
           <Tooltip label="מצב לילה">
             <ActionIcon
@@ -2046,7 +2114,7 @@ const Preview = ({
                 }}
                 history={history}
                 findImage={(image) => findImage(typedField.key, image)}
-                tools={itemTools}
+                tools={lineTools}
                 emptyPlace={
                   places.some(({ key }) => key === typedField.key)
                     ? findPlace(typedField, typing.start.near)

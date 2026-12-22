@@ -1304,6 +1304,40 @@ button.template:focus-visible {
   fill: #80868b;
 }
 
+/* The parts of the document, in the menu of the page. */
+.parts-menu {
+  min-width: 240px;
+  overflow-y: auto;
+}
+
+.parts-menu-gap {
+  display: block;
+  width: 16px;
+}
+
+.parts-menu-action {
+  color: var(--mantine-color-dimmed);
+  font-size: 13px;
+}
+
+.parts-menu [data-hidden] {
+  color: var(--mantine-color-dimmed);
+}
+
+.parts-menu-note {
+  max-width: 260px;
+  padding: 8px 12px 6px;
+  color: var(--mantine-color-dimmed);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.part-hidden-message {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .menu-note {
   color: var(--mantine-color-dimmed);
   font-size: 12px;
@@ -1435,6 +1469,15 @@ button.template:focus-visible {
 .ribbon-item-tools {
   display: none;
   gap: 4px;
+}
+
+/* Taking out the whole part stands apart from the tools of the row. */
+.page-item-tools > * + .part-tool {
+  margin-top: 8px;
+}
+
+.ribbon-item-tools > * + .part-tool {
+  margin-inline-start: 8px;
 }
 
 /* Answers are chosen by clicking on them. */
@@ -1859,7 +1902,7 @@ button.template:focus-visible {
      for its row stay. */
   .page-ribbon:has(.ribbon-item-tools) .preview-tools,
   .page-ribbon:has(.ribbon-tools:not([data-disabled]))
-    :is(.empty-fields, .ribbon-add-part, .preview-tools) {
+    :is(.empty-fields, .ribbon-parts, .preview-tools) {
     display: none;
   }
 
