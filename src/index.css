@@ -421,13 +421,6 @@ button.template {
   font: inherit;
 }
 
-.template input {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  pointer-events: none;
-}
-
 .template-choice {
   display: flex;
   flex-direction: column;
@@ -503,16 +496,6 @@ button.template {
   transform: scale(0.98);
 }
 
-.template input:checked + .template-choice .template-page {
-  box-shadow: 0 0 0 3px var(--mantine-primary-color-filled);
-}
-
-.template input:checked + .template-choice .template-name {
-  color: var(--accent-text);
-  font-weight: 500;
-}
-
-.template input:focus-visible + .template-choice .template-page,
 button.template:focus-visible .template-page {
   outline: 2px solid var(--mantine-primary-color-filled);
   outline-offset: 5px;
@@ -584,20 +567,41 @@ button.template:focus-visible {
   text-align: center;
 }
 
-.gallery-footer {
-  position: sticky;
-  bottom: 0;
-  z-index: 1;
+/* The name of a new document, after its kind was chosen. */
+.new-name {
   display: flex;
-  background: var(--mantine-color-body);
-  align-items: flex-end;
-  gap: 12px;
-  padding: 16px 24px;
-  border-top: 1px solid var(--line);
+  flex-direction: column;
+  gap: 16px;
 }
 
-.gallery-name {
-  flex: 1;
+.new-name-kind {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.new-name-kind .template-page {
+  flex: none;
+  width: 56px;
+}
+
+.new-name-kind strong {
+  display: block;
+  font-weight: 500;
+}
+
+.new-name-change {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--mantine-color-anchor);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.new-name-change:hover {
+  text-decoration: underline;
 }
 
 .sync-status {
@@ -1907,8 +1911,7 @@ button.template:focus-visible {
   }
 
   .gallery-search,
-  .gallery-sections,
-  .gallery-footer {
+  .gallery-sections {
     padding-inline: 16px;
   }
 
