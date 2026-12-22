@@ -131,7 +131,12 @@ export const tiptapToTypst = (d: JSONContent): string => {
   }
 
   if (d.type === "paragraph") {
-    let result = (d.content?.map(tiptapToTypst).join("") ?? "#box[]") + "\n\n"
+    // An empty line is as tall as a line with letters, like in Word.
+    const isBlank = (d.content ?? []).every(
+      (child) => child.type === "text" && (child.text ?? "").trim() === "",
+    )
+    let result =
+      (isBlank ? "~" : d.content!.map(tiptapToTypst).join("")) + "\n\n"
     if (d.attrs?.textAlign && d.attrs.textAlign !== "justify") {
       result = `#align(${d.attrs.textAlign})[${result}]`
     }
