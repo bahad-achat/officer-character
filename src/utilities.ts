@@ -113,6 +113,16 @@ export const getLocalStorageCopy = () => {
   return localStorageCopy
 }
 
+/**
+ * Gives the person a file with everything that is saved, that the site can
+ * read again. With pictures it's too large for an address.
+ */
+export const downloadStorage = (data: unknown, filename: string) =>
+  downloadBlob(
+    new Blob([JSON.stringify(data, null, 4)], { type: "application/json" }),
+    filename,
+  )
+
 export const setLocalStorageCopy = (data: any) => {
   flushDeferred()
   localStorage.clear()

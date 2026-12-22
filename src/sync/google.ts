@@ -3,6 +3,7 @@ import { firestore } from "../firebase"
 import { getLocalStorage, setLocalStorage } from "../hooks"
 import type { OCDocuments } from "../models"
 import type { Settings } from "../pages/SettingsPage"
+import { keepGoogleCopy } from "../safetyCopies"
 import {
   fitPlan,
   GoogleData,
@@ -139,6 +140,14 @@ export const syncWithGoogle = async (user: string): Promise<SyncResult> => {
       const google = ((await transaction.get(reference)).data() ??
         {}) as GoogleData
       const local = getLocalStorage<OCDocuments>("Documents")
+      if (!local || typeof local !== "object" || Array.isArray(local)) {
+        // Documents that can't be read here aren't a reason to delete any.
+        throw new SyncError("המסמכים שבדפדפן לא נקראים, ולכן לא סונכרנו.")
+      }
+      if (google.format === undefined && google.documents) {
+        // The first change that this site makes to what the old one saved.
+        await keepGoogleCopy(user, google.documents)
+      }
       const now = new Date().toISOString()
       const plan = fitPlan(
         planSync({ local, google, synced, open, now }),

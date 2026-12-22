@@ -15,6 +15,7 @@ import { getLocalStorage, setLocalStorage } from "./hooks.ts"
 import { Settings } from "./pages/SettingsPage.tsx"
 import { OCDocuments } from "./models.ts"
 import "./oldSite.ts"
+import { keepSafetyCopies } from "./safetyCopies.ts"
 
 const performMigrations = () => {
   const settings = getLocalStorage<Settings>("Settings")
@@ -60,6 +61,12 @@ const performMigrations = () => {
 
 // The site must open even when the storage is full, so that documents can be
 // exported or deleted.
+try {
+  // What is saved is copied before anything here changes it.
+  keepSafetyCopies()
+} catch (e) {
+  console.error("Failed to keep a safety copy", e)
+}
 try {
   performMigrations()
 } catch (e) {

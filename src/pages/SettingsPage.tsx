@@ -4,7 +4,13 @@ import Icon from "../components/Icon"
 import { getLocalStorage, setLocalStorage, useLocalStorage } from "../hooks"
 import GoogleSync from "../components/GoogleSync"
 import OldSiteLink from "../components/OldSiteLink"
-import { getLocalStorageCopy, setLocalStorageCopy } from "../utilities"
+import SafetyCopies from "../components/SafetyCopies"
+import { deleteSafetyCopies } from "../safetyCopies"
+import {
+  downloadStorage,
+  getLocalStorageCopy,
+  setLocalStorageCopy,
+} from "../utilities"
 import { Dropzone } from "@mantine/dropzone"
 import { modals } from "@mantine/modals"
 import SettingsEditor from "../components/SettingsEditor"
@@ -72,24 +78,16 @@ const SettingsPage = () => {
       />
 
       {!offline && <GoogleSync />}
+      <SafetyCopies />
       <h3 className="group-title">כלים למפתחים</h3>
       <Button.Group orientation="vertical" my="xs">
         <Button
           leftSection={<Icon icon="download" />}
           fullWidth
           variant="default"
-          onClick={() => {
-            const a = window.document.createElement("a")
-            a.style.display = "none"
-            window.document.body.appendChild(a)
-            const localStorageCopy = getLocalStorageCopy()
-            a.href = `data:application/json;charset=utf-8,${encodeURIComponent(
-              JSON.stringify(localStorageCopy, null, 4),
-            )}`
-            a.download = "localStorage.json"
-            a.click()
-            window.document.body.removeChild(a)
-          }}
+          onClick={() =>
+            downloadStorage(getLocalStorageCopy(), "localStorage.json")
+          }
         >
           הורדת ה-Local Storage
         </Button>
@@ -101,10 +99,14 @@ const SettingsPage = () => {
           onClick={() =>
             modals.openConfirmModal({
               title: "אנא וודאו את פעולתכם",
-              children: "האם אתם בטוחים שאתם רוצים למחוק הכל?!",
+              children:
+                "האם אתם בטוחים שאתם רוצים למחוק הכל?! גם עותקי הביטחון נמחקים.",
               confirmProps: { color: "red" },
               labels: { confirm: "אישור", cancel: "ביטול" },
-              onConfirm: () => localStorage.clear(),
+              onConfirm: () => {
+                localStorage.clear()
+                deleteSafetyCopies().catch(() => {})
+              },
             })
           }
         >
