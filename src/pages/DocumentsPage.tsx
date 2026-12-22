@@ -34,6 +34,8 @@ import {
 
 // A format that a person added in another browser, and isn't in this one.
 const UNKNOWN_FORMAT = "פורמט שלא נמצא כאן"
+// What the old site saved when a file that isn't a document was dropped on it.
+const NOT_DOCUMENT = "קובץ שאינו מסמך"
 
 // With only a few documents, the search is just another thing to look at.
 const MIN_DOCUMENTS_FOR_SEARCH = 5
@@ -238,7 +240,8 @@ const DocumentsPage = () => {
   }, [documents])
   const theme = useMantineTheme()
   const typeName = (name: string) =>
-    templates[documents[name].type]?.name ?? UNKNOWN_FORMAT
+    templates[documents[name].type]?.name ??
+    (typeof documents[name].type === "string" ? UNKNOWN_FORMAT : NOT_DOCUMENT)
   // Every type of document has a color of its own.
   const typeColor = (name: string) => {
     const color = templates[documents[name].type]?.color

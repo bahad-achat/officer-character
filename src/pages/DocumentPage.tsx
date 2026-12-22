@@ -663,6 +663,8 @@ const UnknownFormat = ({ name }: { name: string }) => {
     defaultValue: {},
   })
 
+  const type: unknown = documents[name]?.type
+
   const deleteDocument = () =>
     modals.openConfirmModal({
       title: "מחיקת המסמך",
@@ -681,14 +683,21 @@ const UnknownFormat = ({ name }: { name: string }) => {
     <Container>
       <div className="empty">
         <h2>המסמך "{name}" לא נפתח כאן</h2>
-        <p>
-          הוא נכתב בפורמט שלא נמצא בדפדפן הזה. אם הוספתם את הפורמט במכשיר אחר,
-          הוסיפו אותו גם כאן ב
-          <Anchor component={Link} to="/settings" fz="inherit">
-            הגדרות
-          </Anchor>
-          , והמסמך ייפתח כרגיל. המסמך עצמו שמור ולא השתנה.
-        </p>
+        {typeof type === "string" && type !== "" ? (
+          <p>
+            הוא נכתב בפורמט "{type}", שלא נמצא בדפדפן הזה. אם הוספתם את הפורמט
+            במכשיר אחר, הוסיפו אותו גם כאן ב
+            <Anchor component={Link} to="/settings" fz="inherit">
+              הגדרות
+            </Anchor>
+            , והמסמך ייפתח כרגיל. המסמך עצמו שמור ולא השתנה.
+          </p>
+        ) : (
+          <p>
+            הוא נוסף מקובץ שאינו גיבוי של מסמך, ולכן אין בו מה להציג. מה שהיה
+            בקובץ שמור ולא השתנה: אפשר להוריד אותו, או למחוק אותו מהרשימה.
+          </p>
+        )}
         <div className="empty-actions">
           <Button component={Link} to="/">
             חזרה למסמכים
