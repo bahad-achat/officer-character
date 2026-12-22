@@ -46,7 +46,12 @@ const performMigrations = () => {
   }
 
   dirty = false
-  const documents = getLocalStorage<OCDocuments>("Documents")
+  let documents = getLocalStorage<OCDocuments>("Documents")
+  if (documents === null) {
+    // Nothing was saved in it, and the pages expect a list.
+    documents = {}
+    dirty = true
+  }
   for (const documentName in documents) {
     if (typeof documents[documentName].to === "string") {
       documents[documentName].to = [documents[documentName].to]

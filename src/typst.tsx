@@ -8,7 +8,7 @@ import { getDateParts } from "./dates"
 import { showFailureMessage } from "./ui-utilities"
 import { getTemplates } from "./templateRegistry"
 import { TypstClient } from "./typstClient"
-import { ADDED_PARTS, getPartsPlan } from "./documentParts"
+import { ADDED_PARTS, getAddedParts, getPartsPlan } from "./documentParts"
 
 import { TEMPLATES, LIBRARY_CODE } from "./templates"
 
@@ -306,6 +306,13 @@ const prepareDocument = async (document: OCDocument) => {
   const templateParameters = JSON.parse(
     JSON.stringify(document.parameters ?? {}),
   )
+  if (ADDED_PARTS in templateParameters) {
+    // In a form that can be read, whatever was saved.
+    templateParameters[ADDED_PARTS] = getAddedParts({
+      ...document,
+      parameters: templateParameters,
+    })
+  }
   const templates = getTemplates()
   const translateParameters = async (
     paramInfos: TemplateParameter[],

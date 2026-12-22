@@ -37,9 +37,41 @@ export const canAddParts = (type: string) => !FIXED_TEMPLATES.includes(type)
 export const getTemplateParts = (type: string): TemplatePart[] =>
   TEMPLATE_PARTS[type] ?? []
 
+const isText = (value: unknown) =>
+  value === undefined || typeof value === "string"
+
+const isPart = (part: unknown): part is AddedPart => {
+  if (!part || typeof part !== "object") {
+    return false
+  }
+  const { id, title, content, before } = part as Record<string, unknown>
+  return (
+    typeof id === "string" && isText(title) && isText(content) && isText(before)
+  )
+}
+
+/** A part that was saved in a way that the site can't read keeps its place. */
+const toPart = (part: unknown, index: number): AddedPart => {
+  const fields = (part && typeof part === "object" ? part : {}) as Record<
+    string,
+    unknown
+  >
+  const text = (key: string) =>
+    typeof fields[key] === "string" ? { [key]: fields[key] } : {}
+  return {
+    id: typeof fields.id === "string" ? fields.id : `part-${index}`,
+    ...text("title"),
+    ...text("content"),
+    ...text("before"),
+  }
+}
+
 export const getAddedParts = ({ parameters }: OCDocument): AddedPart[] => {
   const parts = parameters?.[ADDED_PARTS]
-  return Array.isArray(parts) ? parts : []
+  if (!Array.isArray(parts)) {
+    return []
+  }
+  return parts.every(isPart) ? parts : parts.map(toPart)
 }
 
 export const createPart = (before?: string): AddedPart => ({

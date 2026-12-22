@@ -138,3 +138,41 @@ describe("getPartsPlan", () => {
     ).toEqual([])
   })
 })
+
+describe("added parts that were saved in a broken way", () => {
+  const withParts = (parts: unknown): OCDocument => ({
+    type: "work",
+    modificationDate: "",
+    parameters: { [ADDED_PARTS]: parts },
+  })
+
+  it("are the same list when all of them are whole", () => {
+    const parts = [{ id: "a", title: "כותרת", content: "{}", before: "x" }]
+    expect(getAddedParts(withParts(parts))).toBe(parts)
+  })
+
+  it("keep their places, with only what can be read", () => {
+    expect(
+      getAddedParts(
+        withParts([null, { id: 1, title: "כותרת" }, { title: 5, content: 7 }]),
+      ),
+    ).toEqual([
+      { id: "part-0" },
+      { id: "part-1", title: "כותרת" },
+      { id: "part-2" },
+    ])
+  })
+
+  it("are no parts when they aren't a list", () => {
+    expect(getAddedParts(withParts("x"))).toEqual([])
+    expect(getAddedParts(withParts(null))).toEqual([])
+    expect(getAddedParts({ type: "work", modificationDate: "" })).toEqual([])
+  })
+
+  it("don't break the plan of the page", () => {
+    expect(getPartsPlan(withParts([null, { id: "a" }]), []).added).toEqual([
+      { title: "", content: "", before: null },
+      { title: "", content: "", before: null },
+    ])
+  })
+})
