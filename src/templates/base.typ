@@ -77,6 +77,9 @@
   // Word's "single spacing" roughly translates to 0.65em leading in Typst.
   set par(leading: line-distance * 0.65em)
   set par(spacing: line-distance * 1.2em)
+  // Like in Word, a line that is full stays as it is while the next ones are
+  // typed. The default moves words between all the lines of the paragraph.
+  set par(linebreaks: "simple")
   set enum(
     numbering: (..n) => {
       let a = n.pos()

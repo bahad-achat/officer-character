@@ -1,6 +1,6 @@
 #let letter-in-memory(person-name: "", introduction-line: "", leading-values: "", person-quote: "", is-male: "כן", submitters: "", photo: "", rank: "") = [
   #set text(lang: "he", font: "David CLM", size: 18pt)
-  #set par(justify: true, spacing: 1.4em)
+  #set par(justify: true, spacing: 1.4em, linebreaks: "simple")
 
   #table(stroke: none, columns: (1fr, auto), [
     #box(height: 50pt, image("assets/idf-logo.png"))
