@@ -12,6 +12,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useInsertionEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -82,10 +83,13 @@ import PageTextEditor, {
   PageImage,
   PageTextEditorHandle,
 } from "./PageTextEditor"
+import { patchSvg } from "../svgPatch"
 import { EditorRibbon } from "./TypstEditor"
 
 const PREVIEW_DELAY_MS = 350
 const FAST_RENDER_MS = 120
+// How long the pages may be behind the text before it is told.
+const UPDATING_AFTER_MS = 150
 // How far from the screen a page is drawn, so that scrolling never shows blanks.
 const DRAW_AHEAD = "1000px"
 
@@ -137,13 +141,17 @@ const usePreview = (
     }
   }, [])
 
-  useEffect(() => {
+  // Before the screen is painted, so that a typed letter doesn't wait for a
+  // frame that shows nothing new.
+  useLayoutEffect(() => {
     const render = async () => {
       if (running.current) {
         return
       }
       running.current = true
-      setUpdating(true)
+      // Told only when it takes long enough to be noticed, so that a letter
+      // isn't drawn between two more renders of the page.
+      const slow = setTimeout(() => setUpdating(true), UPDATING_AFTER_MS)
       try {
         await typstReady
         let rendered
@@ -159,16 +167,22 @@ const usePreview = (
         }
       } finally {
         running.current = false
-        setUpdating(false)
+        clearTimeout(slow)
+        if (mounted.current) {
+          setUpdating(false)
+        }
       }
     }
 
-    const timer = setTimeout(
-      render,
+    const delay =
       preview && !immediate && lastDuration.current > FAST_RENDER_MS
         ? PREVIEW_DELAY_MS
-        : 0,
-    )
+        : 0
+    if (immediate && delay === 0) {
+      render()
+      return
+    }
+    const timer = setTimeout(render, delay)
     return () => clearTimeout(timer)
   }, [document])
 
@@ -440,13 +454,40 @@ const hitRun = (run: Element, x: number) => {
   return result
 }
 
-const PageContent = memo(({ page }: { page: PreviewPage }) => (
-  <svg
-    className="typst-doc"
-    viewBox={`0 0 ${page.width} ${page.height}`}
-    dangerouslySetInnerHTML={{ __html: page.svg }}
-  />
-))
+const PageContent = memo(({ page }: { page: PreviewPage }) => {
+  const ref = useRef<SVGSVGElement>(null)
+  // What React draws: the first drawing. Later ones are patched into it, so
+  // that a typed letter redraws its line and not the whole page.
+  const [first] = useState(page.svg)
+  const drawn = useRef(first)
+
+  // Runs before any effect that measures the page.
+  useInsertionEffect(() => {
+    const svg = ref.current
+    if (!svg || drawn.current === page.svg) {
+      return
+    }
+    try {
+      patchSvg(svg, page.svg)
+    } catch (e) {
+      console.error("Failed to patch the page", e)
+      svg.innerHTML = page.svg
+      if (import.meta.env.VITE_CHECK_PATCH) {
+        throw e
+      }
+    }
+    drawn.current = page.svg
+  }, [page.svg])
+
+  return (
+    <svg
+      ref={ref}
+      className="typst-doc"
+      viewBox={`0 0 ${page.width} ${page.height}`}
+      dangerouslySetInnerHTML={{ __html: first }}
+    />
+  )
+})
 
 const Page = memo(
   ({

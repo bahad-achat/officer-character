@@ -307,6 +307,8 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
     const changed = () => setVersion((v) => v + 1)
     const [focused, setFocused] = useState(false)
     const scrollToCaret = useRef(true)
+    // Whether the caret was put where the editing starts.
+    const started = useRef(false)
 
     const content = useMemo(
       () => (rich ? parseContent(value, defaultContent) : ""),
@@ -693,7 +695,12 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
       }
       const origin = element.getBoundingClientRect()
       const [anchor, head] = getSelection()
-      const caret = caretBox(head)
+      // A letter that isn't drawn yet has no place. The caret waits for it and
+      // moves with it, like in Word, and not once before it and once after.
+      const isAhead = !fresh && getText() !== current.text
+      // Until the caret is where the page was clicked, it's at the start of
+      // the field, which may be pages away, and nothing should scroll there.
+      const caret = isAhead || !started.current ? undefined : caretBox(head)
       let caretRect = lastCaret.current
       if (caret) {
         caretRect = {
@@ -1002,7 +1009,6 @@ const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(
     }))
 
     // Typing may continue right away, before the page is drawn again.
-    const started = useRef(false)
     useEffect(() => {
       if ("image" in start) {
         started.current = true

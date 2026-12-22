@@ -162,6 +162,8 @@ export const letterOffsets = (text: string) => {
 
 const RESYNC_AHEAD = 400
 const RESYNC_LENGTH = 6
+// Fewer letters than this may be anywhere, and tell nothing.
+const MIN_PART_AHEAD = 3
 const START_LENGTH = 5
 const MAX_START_DISTANCE = 40
 
@@ -231,27 +233,51 @@ export const alignField = (
     return map
   }
 
-  let i = 0
-  let j = Math.max(0, start)
-  while (i < letters.length && j < text.length) {
-    if (letters[i] === text[j]) {
-      map[i++] = j++
-      continue
-    }
-    // Text that the template added, like a number or a page's header. What
-    // comes next is looked for in the same paragraph, since the template may
-    // add text between the paragraphs as well.
-    let end = i + 1
+  // What comes next in the field, in the same paragraph, since the template
+  // may add text between the paragraphs as well.
+  const getNext = (offset: number) => {
+    let end = offset + 1
     while (
       end < letters.length &&
-      end - i < RESYNC_LENGTH &&
+      end - offset < RESYNC_LENGTH &&
       !paragraphEnds.has(end - 1)
     ) {
       end++
     }
-    const part = letters.slice(i, end)
-    const ahead = text.indexOf(part, j)
-    if (ahead !== -1 && ahead - j <= RESYNC_AHEAD) {
+    return letters.slice(offset, end)
+  }
+  /** Where the next letters of the field are, a little ahead in the stream. */
+  const findAhead = (part: string, from: number) => {
+    const ahead = text
+      .slice(from, from + RESYNC_AHEAD + part.length)
+      .indexOf(part)
+    return ahead === -1 ? -1 : from + ahead
+  }
+
+  let i = 0
+  let j = Math.max(0, start)
+  while (i < letters.length && j < text.length) {
+    if (letters[i] === text[j]) {
+      // The header of the next page may start with the letter that the text
+      // goes on with there. When the next letter is another one, this is the
+      // text only if the rest of it isn't closer from the place after it.
+      const isAlone =
+        i + 1 < letters.length &&
+        letters[i + 1] !== text[j + 1] &&
+        !paragraphEnds.has(i)
+      const part = isAlone ? getNext(i) : ""
+      const ahead = part.length >= MIN_PART_AHEAD ? findAhead(part, j + 1) : -1
+      const rest = ahead === -1 ? -1 : findAhead(getNext(i + 1), j + 1)
+      if (ahead !== -1 && (rest === -1 || ahead < rest)) {
+        j = ahead
+      } else {
+        map[i++] = j++
+      }
+      continue
+    }
+    // Text that the template added, like a number or a page's header.
+    const ahead = findAhead(getNext(i), j)
+    if (ahead !== -1) {
       j = ahead
       continue
     }
