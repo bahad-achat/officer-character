@@ -1809,9 +1809,19 @@ button.template:focus-visible {
   height: 100%;
 }
 
-/* The last look of the page can't be written on yet. */
-.preview-snapshot {
+/* The last look of the page can't be written on yet. A click on it waits. */
+.preview-snapshot,
+.preview-loading {
   cursor: progress;
+}
+
+/* The letters over the drawn ones are only for finding and choosing text. With
+   forced colors they would be seen, and every line would be there twice. */
+@media (forced-colors: active) {
+  .preview-page .tsel {
+    forced-color-adjust: none;
+    color: transparent;
+  }
 }
 
 /* Until the page is drawn, it shows how its kind of document looks. */

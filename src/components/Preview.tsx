@@ -518,8 +518,10 @@ const SharedShapes = memo(({ shared }: { shared: string }) => (
   />
 ))
 
-// A click between lines means the closest one, and far from any it's nothing.
+// A click between lines means the closest one. Farther than that, it means
+// the closest text that can be written, and not the template's own text.
 const MAX_LINE_DISTANCE = 1.5
+const NO_LETTER = -1
 
 const MIN_ZOOM = 20
 const SNAPSHOT_DELAY_MS = 1500
@@ -836,6 +838,69 @@ const Preview = ({
       }
     }
     return start
+  }
+
+  /**
+   * The field that a click below all the text of a page means: the first one
+   * after that text that nothing was written in yet, and so isn't on the page.
+   */
+  const findEmptyBelow = (page: number, y: number) => {
+    const { fields } = latest.current
+    const isText = (field: PageField) =>
+      isTyped(field) && !CHOSEN_KINDS.includes(field.kind)
+    const runs = getFieldRuns(isText)
+    const drawn = new Set(runs.map(({ field }) => field.key))
+    const hidden = fields.filter(
+      (field) => isText(field) && isFieldEmpty(field) && !drawn.has(field.key),
+    )
+    if (hidden.length === 0) {
+      return undefined
+    }
+    let lowest: FieldRun | undefined
+    let bottom = -Infinity
+    for (const run of runs) {
+      const rect = run.page === page ? getFieldRect(run) : undefined
+      if (rect && rect.bottom > bottom) {
+        bottom = rect.bottom
+        lowest = run
+      }
+    }
+    if (!lowest) {
+      // Nothing is written on this page: the main text first.
+      return hidden.find(({ parameter }) => parameter?.isTypst) ?? hidden[0]
+    }
+    if (y <= bottom) {
+      return undefined
+    }
+    const after = fields.indexOf(lowest.field)
+    return hidden.find((field) => fields.indexOf(field) > after)
+  }
+
+  /**
+   * The line of a text field of the page that is the closest to a point: by
+   * height first, and along the line between those of the same height.
+   */
+  const findClosestRun = (page: number, x: number, y: number) => {
+    let closest: FieldRun | undefined
+    let best = Infinity
+    for (const run of getFieldRuns(
+      ({ kind }) => !CHOSEN_KINDS.includes(kind),
+    )) {
+      const rect = run.page === page ? getFieldRect(run) : undefined
+      if (!rect) {
+        continue
+      }
+      const above =
+        y < rect.top ? rect.top - y : y > rect.bottom ? y - rect.bottom : 0
+      const across =
+        x < rect.left ? rect.left - x : x > rect.right ? x - rect.right : 0
+      const distance = above * 1000 + across
+      if (distance < best) {
+        best = distance
+        closest = run
+      }
+    }
+    return closest
   }
 
   /** The place of a field's part of a run on the screen. */
@@ -1424,6 +1489,8 @@ const Preview = ({
       sheet: Element,
       touch: boolean,
       isMenu = false,
+      // Whether the pointer is still down, so that moving it selects text.
+      isDown = !touch,
     ) => {
       const last = lastClick.current
       const count =
@@ -1501,6 +1568,43 @@ const Preview = ({
             place: target.start.letter,
             after: target.start.after,
           }
+        }
+      }
+      const findChosen = () =>
+        findRegion(
+          sheet,
+          fields,
+          () => stream.text.slice(0, stream.pageStarts[page]),
+          e,
+        )
+      if (target && CHOSEN_KINDS.includes(target.field.kind) && !isMenu) {
+        if (!findChosen()) {
+          // In the line of a field that is chosen from a list, and not on it.
+          target = undefined
+        }
+      }
+      if (!target && !isMenu) {
+        // Far from any text that can be written. Like in Word, a click
+        // anywhere on the page puts the caret in the text that is closest,
+        // and below all of it, in the next thing that is still to be written.
+        const next = findEmptyBelow(page, e.clientY)
+        if (next) {
+          if (touch) {
+            focusTrap.current?.focus({ preventScroll: true })
+          }
+          moveTo(next.key, { near: findPlace(next), at: "start" })
+          return
+        }
+        const closest = findClosestRun(page, e.clientX, e.clientY)
+        if (closest) {
+          const start = startAt(closest, e.clientX)
+          target = { field: closest.field, start }
+          const pageLetter = at?.pageLetter ?? -1
+          at =
+            "letter" in start
+              ? { pageLetter, place: start.letter, after: start.after }
+              : // An empty field has no letters, and the caret is at its start.
+                { pageLetter, place: NO_LETTER, after: false }
         }
       }
       if (!at || !target) {
@@ -1614,6 +1718,10 @@ const Preview = ({
       }
 
       if (typing?.key === field.key && textEditor.current) {
+        if (at.place === NO_LETTER) {
+          // The caret is already in this empty field.
+          return
+        }
         textEditor.current.pointer(
           at.place,
           at.after,
@@ -1625,31 +1733,101 @@ const Preview = ({
                 ? "extend"
                 : "set",
         )
-        if (count === 1 && !touch) {
+        if (count === 1 && isDown) {
           followDrag()
         }
         return
       }
 
       if (CHOSEN_KINDS.includes(field.kind)) {
-        const region = findRegion(
-          sheet,
-          fields,
-          () => stream.text.slice(0, stream.pageStarts[page]),
-          e,
-        )
+        const region = findChosen()
         setTyping(undefined)
         setEdited(region && { page, region, key: field.key })
         return
       }
       setEdited(undefined)
-      if (!touch) {
+      if (isDown) {
         followDrag()
       }
       setTyping({ key: field.key, start })
     },
     [],
   )
+
+  // A click on the page before it could be written on. It's done once the page
+  // is drawn, at the same place, so nobody has to click again.
+  const waitingClick = useRef<{
+    page: number
+    x: number
+    y: number
+    touch: boolean
+  }>()
+  const [isClickWaiting, setClickWaiting] = useState(false)
+  // Safari doesn't say on a click whether it was a finger.
+  const waitingPointer = useRef("mouse")
+  const keepPointer = (e: ReactPointerEvent) => {
+    waitingPointer.current = e.pointerType
+  }
+  const keepClick = (page: number, e: ReactMouseEvent) => {
+    const rect = e.currentTarget.getBoundingClientRect()
+    const touch = waitingPointer.current !== "mouse"
+    waitingClick.current = {
+      page,
+      x: (e.clientX - rect.left) / rect.width,
+      y: (e.clientY - rect.top) / rect.height,
+      touch,
+    }
+    setClickWaiting(true)
+    if (touch) {
+      // Phones only open the keyboard for a tap, so it's opened now.
+      focusTrap.current?.focus({ preventScroll: true })
+    }
+  }
+  useEffect(() => {
+    const click = waitingClick.current
+    if (!preview || !click) {
+      return
+    }
+    let frame = 0
+    let tries = 0
+    const run = () => {
+      const page = Math.min(click.page, preview.pages.length - 1)
+      const sheet = getSheets()[page]
+      const element = sheet?.querySelector(".preview-page")
+      if (!element || !sheet.querySelector(".typst-text")) {
+        // The page is drawn a moment after it arrives.
+        if (tries++ < 120) {
+          frame = requestAnimationFrame(run)
+        } else {
+          waitingClick.current = undefined
+          setClickWaiting(false)
+        }
+        return
+      }
+      waitingClick.current = undefined
+      setClickWaiting(false)
+      const rect = element.getBoundingClientRect()
+      const clientX = rect.left + rect.width * click.x
+      const clientY = rect.top + rect.height * click.y
+      handlePointer(
+        page,
+        {
+          clientX,
+          clientY,
+          timeStamp: performance.now(),
+          button: 0,
+          target: window.document.elementFromPoint(clientX, clientY),
+          preventDefault: () => {},
+        } as unknown as MouseEvent,
+        sheet,
+        click.touch,
+        false,
+        false,
+      )
+    }
+    frame = requestAnimationFrame(run)
+    return () => cancelAnimationFrame(frame)
+  }, [preview])
 
   /**
    * The browser's own menu, with a real copy and paste, needs a text field
@@ -1940,11 +2118,13 @@ const Preview = ({
         <span
           className="preview-status"
           data-visible={
-            (updating && (preview ?? snapshot) !== undefined) || undefined
+            isClickWaiting ||
+            (updating && (preview ?? snapshot) !== undefined) ||
+            undefined
           }
           role="status"
         >
-          מתעדכן
+          {isClickWaiting ? "עוד רגע אפשר לכתוב" : "מתעדכן"}
         </span>
         {(emptyFields.length > 0 || emptyLists.length > 0) && (
           <Menu position="bottom-start">
@@ -2156,6 +2336,8 @@ const Preview = ({
                 <div
                   className="preview-page preview-snapshot"
                   style={{ aspectRatio: `${page.width} / ${page.height}` }}
+                  onPointerDown={keepPointer}
+                  onClick={(e) => keepClick(index, e)}
                 >
                   <PageContent page={page} />
                 </div>
@@ -2166,13 +2348,15 @@ const Preview = ({
           <div
             className="preview-page preview-loading"
             style={{ aspectRatio: "596 / 842" }}
+            onPointerDown={keepPointer}
+            onClick={(e) => keepClick(0, e)}
           >
             {TEMPLATES[document.type] && (
               <img src={`/templates/${document.type}.webp`} alt="" />
             )}
             <span>
               <Loader size="xs" />
-              הדף בהכנה
+              {isClickWaiting ? "עוד רגע אפשר לכתוב" : "הדף בהכנה"}
             </span>
           </div>
         )}
