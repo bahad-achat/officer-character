@@ -60,6 +60,7 @@ import { loadWordExport, WORD_EXTENSION } from "../word"
 import { Settings } from "./SettingsPage"
 
 const SAVE_DELAY_MS = 300
+const FIND_KEY = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘F" : "Ctrl+F"
 const NO_PARAMETERS: TemplateParameter[] = []
 
 const RenameDocumentModal = ({ documentName }: { documentName: string }) => {
@@ -185,6 +186,8 @@ const DocumentEditor = ({ documentName }: { documentName: string }) => {
       ? "page"
       : savedView
   const previewColumn = useRef<HTMLDivElement>(null)
+  // The search in the pages can also be opened from the menu.
+  const [findRequest, setFindRequest] = useState(0)
 
   const templates = useMemo(getTemplates, [])
   const typeOptions = useMemo(() => {
@@ -443,6 +446,15 @@ const DocumentEditor = ({ documentName }: { documentName: string }) => {
                 {button.label}
               </Menu.Item>
             ))}
+            {view !== "form" && (
+              <Menu.Item
+                leftSection={<Icon icon="search" />}
+                rightSection={<span className="menu-note">{FIND_KEY}</span>}
+                onClick={() => setFindRequest((count) => count + 1)}
+              >
+                חיפוש במסמך
+              </Menu.Item>
+            )}
             <Menu.Item leftSection={<Icon icon="pen" />} onClick={rename}>
               שינוי שם
             </Menu.Item>
@@ -640,6 +652,7 @@ const DocumentEditor = ({ documentName }: { documentName: string }) => {
               update={update}
               updateParameterAt={updateParameterAt}
               scroller={previewColumn}
+              findRequest={findRequest}
             />
           </div>
         )}

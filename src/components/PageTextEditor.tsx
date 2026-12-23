@@ -20,6 +20,7 @@ import {
   alignField,
   Box,
   getCharBox,
+  getVisiblePart,
   getDocText,
   getParagraphEnds,
   leadingEdge,
@@ -245,21 +246,6 @@ const letterAt = ({ places, letters }: Layout, place: number) => {
     }
   }
   return undefined
-}
-
-/** What's seen of the pages, between the bars that are over them on phones. */
-const getVisiblePart = (view: HTMLElement) => {
-  const bounds = view.getBoundingClientRect()
-  const ribbon = view.querySelector(".page-ribbon")?.getBoundingClientRect()
-  const actions = window.document.querySelector(".editor-actions")
-  const covered =
-    actions && getComputedStyle(actions).position === "fixed"
-      ? actions.getBoundingClientRect().top
-      : Infinity
-  return {
-    top: Math.max(bounds.top, ribbon?.bottom ?? 0),
-    bottom: Math.min(bounds.bottom, covered),
-  }
 }
 
 const PageTextEditor = forwardRef<PageTextEditorHandle, Props>(

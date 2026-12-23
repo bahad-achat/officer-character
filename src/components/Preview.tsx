@@ -70,6 +70,7 @@ import {
   movePart,
 } from "../documentParts"
 import Icon from "./Icon"
+import PageFind from "./PageFind"
 import { defer } from "../deferred"
 import { loadSnapshot, PageSnapshot, saveSnapshot } from "../previewCache"
 import { TEMPLATES } from "../templates"
@@ -576,6 +577,7 @@ const Preview = ({
   parameters,
   pageOnly,
   scroller,
+  findRequest,
   ...editing
 }: {
   // The name that the document is saved with.
@@ -584,6 +586,8 @@ const Preview = ({
   // Whether there is no form next to the page.
   pageOnly: boolean
   scroller: RefObject<HTMLElement>
+  // Changes when the search in the pages is asked for from outside.
+  findRequest: number
 } & Omit<PageEditing, "setActiveEditor">) => {
   const { document } = editing
   // A field that is typed on the page.
@@ -712,6 +716,36 @@ const Preview = ({
     const observer = new ResizeObserver(relayout)
     observer.observe(container.current!)
     return () => observer.disconnect()
+  }, [])
+
+  // ---- Looking for a text in the pages
+
+  // How many times the search was asked for, while it's open.
+  const [find, setFind] = useState<number>()
+  const openFind = () => setFind((count) => (count ?? 0) + 1)
+  useEffect(() => {
+    if (findRequest > 0) {
+      openFind()
+    }
+  }, [findRequest])
+  // The browser's own search finds nothing in the pages, which are drawings.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const isFind =
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        (e.code === "KeyF" || e.key.toLowerCase() === "f")
+      const isShown = (container.current?.getClientRects().length ?? 0) > 0
+      // A dialog over the pages is searched by the browser.
+      const inDialog = (e.target as Element).closest?.("[role=dialog]")
+      if (isFind && isShown && !inDialog) {
+        e.preventDefault()
+        openFind()
+      }
+    }
+    window.addEventListener("keydown", onKeyDown, true)
+    return () => window.removeEventListener("keydown", onKeyDown, true)
   }, [])
 
   const stopEditing = useCallback(() => {
@@ -2273,6 +2307,16 @@ const Preview = ({
             <Icon icon="plus" />
           </ActionIcon>
         </div>
+        {find !== undefined && (
+          <PageFind
+            stream={stream}
+            request={find}
+            container={container}
+            scroller={scroller}
+            layoutVersion={layoutVersion}
+            onClose={() => setFind(undefined)}
+          />
+        )}
       </div>
       <textarea
         ref={focusTrap}

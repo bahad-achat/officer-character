@@ -78,7 +78,18 @@ interface PageLetters {
   text: string
   run: Int32Array
   char: Int32Array
+  // What is between every letter and the one before it.
+  gap: Uint8Array
 }
+
+/** Between two letters: nothing, a space, or the start of another run. */
+export const JOINED = 0
+export const SPACED = 1
+// Runs of one word follow each other, and so do words that are spread apart.
+export const NEW_RUN = 2
+
+// Not the marks without a width, which are inside of words as well.
+const WHITESPACE = /\s/
 
 // Pages that didn't change keep their letters, so only a changed page is read.
 const pageLetters = new WeakMap<PreviewPage, PageLetters>()
@@ -88,16 +99,30 @@ const getPageLetters = (page: PreviewPage) => {
     let text = ""
     const run: number[] = []
     const char: number[] = []
+    const gap: number[] = []
+    // A space at the end of a run is before the first letter of the next one.
+    let spaced = false
     getRunTexts(page).forEach((runText, runIndex) => {
+      let first = true
       for (let i = 0; i < runText.length; i++) {
-        if (!isSpace(runText[i])) {
-          text += runText[i]
-          run.push(runIndex)
-          char.push(i)
+        if (isSpace(runText[i])) {
+          spaced ||= WHITESPACE.test(runText[i])
+          continue
         }
+        text += runText[i]
+        run.push(runIndex)
+        char.push(i)
+        gap.push(spaced ? SPACED : first ? NEW_RUN : JOINED)
+        spaced = false
+        first = false
       }
     })
-    letters = { text, run: Int32Array.from(run), char: Int32Array.from(char) }
+    letters = {
+      text,
+      run: Int32Array.from(run),
+      char: Int32Array.from(char),
+      gap: Uint8Array.from(gap),
+    }
     pageLetters.set(page, letters)
   }
   return letters
@@ -348,6 +373,21 @@ export const getCharBox = (run: Element, index: number): Box => {
     right = left + width
   }
   return { left, right, top: line.top, bottom: line.bottom, rtl }
+}
+
+/** What's seen of the pages, between the bars that are over them on phones. */
+export const getVisiblePart = (view: HTMLElement) => {
+  const bounds = view.getBoundingClientRect()
+  const ribbon = view.querySelector(".page-ribbon")?.getBoundingClientRect()
+  const actions = window.document.querySelector(".editor-actions")
+  const covered =
+    actions && getComputedStyle(actions).position === "fixed"
+      ? actions.getBoundingClientRect().top
+      : Infinity
+  return {
+    top: Math.max(bounds.top, ribbon?.bottom ?? 0),
+    bottom: Math.min(bounds.bottom, covered),
+  }
 }
 
 /** Where a letter starts when it's read, which is on its right in Hebrew. */

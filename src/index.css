@@ -1493,6 +1493,82 @@ button.template:focus-visible {
   background: rgba(66, 133, 244, 0.3);
 }
 
+/* The search in the pages: a small bar under the tools, like in a browser. */
+.page-find {
+  position: absolute;
+  top: 100%;
+  inset-inline-end: 24px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: min(360px, calc(100% - 48px));
+  height: 44px;
+  padding-inline: 12px 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.12);
+  color: var(--mantine-color-dimmed);
+}
+
+.page-find input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--mantine-color-text);
+  font: inherit;
+  font-size: 14px;
+}
+
+.page-find:focus-within {
+  border-color: var(--mantine-primary-color-filled);
+}
+
+.page-find-count {
+  flex: none;
+  padding-inline: 4px 8px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.page-find-count[data-none] {
+  color: var(--mantine-color-red-text);
+}
+
+.page-find-count:empty {
+  display: none;
+}
+
+/* The places that were found. The letters stay black over the colour. */
+.page-find-mark {
+  position: absolute;
+  z-index: 1;
+  border-radius: 2px;
+  background: #ffe14d;
+  mix-blend-mode: multiply;
+  pointer-events: none;
+}
+
+.page-find-mark[data-current] {
+  background: #ff9632;
+}
+
+/* At night the page is dark and its letters are light. */
+.preview-pages[data-night] .page-find-mark {
+  background: rgba(255, 225, 77, 0.35);
+  mix-blend-mode: normal;
+}
+
+.preview-pages[data-night] .page-find-mark[data-current] {
+  background: rgba(255, 150, 50, 0.6);
+}
+
 /* A picture that was chosen on the page, and its size. */
 .page-image {
   position: absolute;
@@ -2101,6 +2177,15 @@ button.template:focus-visible {
   /* Smaller text makes iPhones zoom in when a field is focused. */
   .mantine-Input-input,
   .mantine-RichTextEditor-content {
+    font-size: 16px;
+  }
+
+  .page-find {
+    inset-inline: 8px;
+    width: auto;
+  }
+
+  .page-find input {
     font-size: 16px;
   }
 }
