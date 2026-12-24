@@ -908,6 +908,11 @@ class WordConverter {
 
       const isHeader = hasLines && !this.plainTables && (x === 0 || y === 0)
       const content = isCell ? childrenOf(cell) : [cell]
+      // A cell that the template colors, like rgb("#ffe14d").
+      const fill =
+        isCell && typeof cell.fill === "string"
+          ? /#([0-9a-f]{6})\b/i.exec(cell.fill)?.[1].toUpperCase()
+          : undefined
       const hasList = content.some((c) =>
         ["enum", "list", "item"].includes(c.func),
       )
@@ -922,9 +927,14 @@ class WordConverter {
           width: { size: width, type: WidthType.DXA },
           // Narrow columns have no room for the regular margins.
           margins: width < 1000 ? { left: 20, right: 20 } : undefined,
-          shading: isHeader
-            ? { type: ShadingType.CLEAR, color: "auto", fill: "CCCCCC" }
-            : undefined,
+          shading:
+            fill || isHeader
+              ? {
+                  type: ShadingType.CLEAR,
+                  color: "auto",
+                  fill: fill ?? "CCCCCC",
+                }
+              : undefined,
           children: this.cellBlocks(content, {
             ...context,
             width: width - (width < 1000 ? 40 : 160),

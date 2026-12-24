@@ -226,11 +226,19 @@ const DocumentEditor = ({ documentName }: { documentName: string }) => {
       if (!current) {
         return
       }
+      const changes = getChanges(current)
+      const { onChange } = templates[current.type] ?? {}
+      if (onChange && changes.parameters && !isDefault) {
+        changes.parameters = onChange(
+          current.parameters ?? {},
+          changes.parameters,
+        )
+      }
       const newDocuments = {
         ...latestDocuments.current,
         [documentName]: {
           ...current,
-          ...getChanges(current),
+          ...changes,
           // Opening a document fills in defaults, which isn't working on it.
           modificationDate: isDefault
             ? current.modificationDate
@@ -240,7 +248,7 @@ const DocumentEditor = ({ documentName }: { documentName: string }) => {
       latestDocuments.current = newDocuments
       setDocuments(newDocuments)
     },
-    [documentName],
+    [documentName, templates],
   )
   const update = (changes: Partial<OCDocument>) => updateDocument(() => changes)
   const updateParameter = useCallback(

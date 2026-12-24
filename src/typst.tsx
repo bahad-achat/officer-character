@@ -263,6 +263,11 @@ export interface TemplateInfo {
   parameters: TemplateParameter[]
   color: string
   typstPreamble?: string
+  // Fields that follow from other fields are set here, when a field changes.
+  onChange?: (
+    previous: Record<string, unknown>,
+    next: Record<string, unknown>,
+  ) => Record<string, unknown>
   postprocess?: (parameters: any) => Promise<void>
   buttons?: TemplateButton[]
 }
