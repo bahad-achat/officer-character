@@ -12,14 +12,13 @@ const PROBABILITIES = [
   ["נמוכה", "נ'"],
   ["זניחה", "ז'"],
 ]
+// The severity used to be a letter, explained as "קל, בינוני, חמור": A is the
+// lightest and C the most severe. Documents written that way still count.
 const SEVERITIES = [
-  ["חמורה", "ח'"],
-  ["בינונית", "ב'"],
-  ["זניחה", "ז'"],
+  ["חמורה", "ח'", "C"],
+  ["בינונית", "ב'", "B"],
+  ["זניחה", "ז'", "A"],
 ]
-// The severity used to be a letter that the table doesn't have. It's still
-// accepted, and such a risk keeps the assessment that was typed for it.
-const OLD_SEVERITIES = ["A", "B", "C"]
 
 // A row for every severity, and a column for every probability.
 const ASSESSMENTS = [
@@ -125,9 +124,11 @@ const getRound = (round: string, name: string, severityNote = "") => [
     label: `חומרה ${name}`,
     placeholder: "בינונית",
     errorChecker: (v: string) =>
-      OLD_SEVERITIES.includes(v.trim())
-        ? undefined
-        : onlySpecificAllowed(v.trim(), SEVERITIES.flat()),
+      onlySpecificAllowed(
+        v.trim(),
+        SEVERITIES.flat(),
+        "חייב להיות אחת מבין חמורה, בינונית, זניחה, ח', ב', ז'!",
+      ),
     tutorial: `חמורה, בינונית או זניחה. אפשר גם בקיצור: ח', ב', ז'.${severityNote}`,
   },
   {

@@ -30,8 +30,15 @@ describe("the assessment of a risk", () => {
     expect(assessRisk("ז'", "בינונית")).toBe("1")
   })
 
+  it("reads the letters that the severity used to be", () => {
+    expect(assessRisk("ג'", "A")).toBe("5")
+    expect(assessRisk("ג'", "B")).toBe("9")
+    expect(assessRisk("ג'", "C")).toBe("10")
+    expect(assessRisk("ז'", "A")).toBe("0")
+  })
+
   it("doesn't guess what the table doesn't have", () => {
-    expect(assessRisk("ג'", "A")).toBeUndefined()
+    expect(assessRisk("ג'", "D")).toBeUndefined()
     expect(assessRisk("", "חמורה")).toBeUndefined()
     expect(assessRisk(undefined, undefined)).toBeUndefined()
   })
@@ -89,7 +96,7 @@ describe("a change of a risk", () => {
     })
   })
 
-  it("leaves a document from before the table as it was written", () => {
+  it("keeps what was typed in a document from before the table", () => {
     const old = {
       stage: "לפני",
       "probability-1": "ג'",
@@ -103,9 +110,15 @@ describe("a change of a risk", () => {
       ...old,
       stage: "אחרי",
     })
+    // The typed 7 isn't the table's 5, so it stays. The empty one is filled.
+    expect(change(old, { ...old, "probability-1": "ב'" })).toEqual({
+      ...old,
+      "probability-1": "ב'",
+    })
     expect(change(old, { ...old, "probability-2": "ז'" })).toEqual({
       ...old,
       "probability-2": "ז'",
+      "assessment-2": "0",
     })
   })
 
